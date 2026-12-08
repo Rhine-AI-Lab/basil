@@ -412,6 +412,18 @@ class StaticFP8Linear(nn.Module):
         self.in_features = K
         self.out_features = N
 
+    def _apply(self, fn):
+        """Preserve FP8 weight & FP32 scale dtypes if parent model calls `.to(dtype)`."""
+        for name, buf in list(self._buffers.items()):
+            if buf is None:
+                continue
+            orig_dtype = buf.dtype
+            new_buf = fn(buf)
+            if new_buf.dtype != orig_dtype:
+                new_buf = new_buf.to(dtype=orig_dtype)
+            self._buffers[name] = new_buf
+        return self
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         orig_shape = x.shape[:-1]
         x2d = x.reshape(-1, self.in_features)
@@ -432,6 +444,8 @@ class StaticFP8Linear(nn.Module):
 def calibrate_and_apply_static_fp8(inf: BasilInference, *, include_lm_head: bool = False) -> int:
     """Calibrate per-layer activation amax on representative prompts across all 4 loops + sigmas."""
     bb = inf.model.backbone
+    if any(isinstance(m, StaticFP8Linear) for m in bb.modules()):
+        return 0
     targets: dict[str, nn.Linear] = {}
     for idx in range(len(bb.layers)):
         blk = bb.layers[str(idx)]
@@ -522,7 +536,8 @@ class SigmaFastBlockEngine:
         self.buckets = tuple(sorted(buckets))
         self.precision = "fp8_static" if precision == "fp8" else precision
 
-        inf.model.to(torch.bfloat16)
+        if not any(isinstance(m, StaticFP8Linear) for m in self.bb.modules()):
+            inf.model.to(torch.bfloat16)
         if hasattr(self.bb, "rotary_emb") and hasattr(self.bb.rotary_emb, "inv_freq"):
             self.bb.rotary_emb.inv_freq.data = self.bb.rotary_emb.inv_freq.data.float()
 

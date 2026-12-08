@@ -15,7 +15,7 @@ import torch
 import triton
 import triton.language as tl
 
-from .fast_engine import _Top1EntropyWorkspace, calibrate_and_apply_static_fp8, fresh_noise
+from .fast_engine import StaticFP8Linear, _Top1EntropyWorkspace, calibrate_and_apply_static_fp8, fresh_noise
 from .model import BasilInference
 
 
@@ -158,16 +158,15 @@ class ContinuousBatchedBasilEngine:
         self.max_seq = ((int(max_seq) + self.B_sz - 1) // self.B_sz) * self.B_sz
         self.precision = "fp8_static" if precision == "fp8" else precision
 
-        inf.model.to(torch.bfloat16)
+        if not any(isinstance(m, StaticFP8Linear) for m in self.bb.modules()):
+            inf.model.to(torch.bfloat16)
         if hasattr(self.bb, "rotary_emb") and hasattr(self.bb.rotary_emb, "inv_freq"):
             self.bb.rotary_emb.inv_freq.data = self.bb.rotary_emb.inv_freq.data.float()
         if self.precision == "fp8_static":
             cap = torch.cuda.get_device_capability(self.device)
             if cap[0] < 9:
                 raise RuntimeError(f"FP8 requires SM90+ GPU, got SM{cap[0]}{cap[1]}; use precision='bf16'.")
-            # Skip re-quantizing if already calibrated
-            if not any(m.__class__.__name__ == "StaticFP8Linear" for m in self.bb.modules()):
-                calibrate_and_apply_static_fp8(inf, include_lm_head=False)
+            calibrate_and_apply_static_fp8(inf, include_lm_head=False)
 
         schedule, _ = self.bb._schedule(None)
         self.n_steps = len(schedule)
@@ -248,6 +247,9 @@ class ContinuousBatchedBasilEngine:
         B_sz = self.B_sz
         device = self.device
         encoded = [inf.build_prompt(p, max_new_tokens, think=think) if isinstance(p, str) else list(p) for p in prompts]
+        for idx_p, p in enumerate(encoded):
+            if len(p) >= self.max_seq:
+                raise ValueError(f"Prompt {idx_p} has length {len(p)} >= max_seq={self.max_seq}; increase max_seq.")
 
         ts = torch.linspace(1.0, 0.0, B_sz + 1, device=device)
         alphas = inf.noise.alpha_t(ts)
