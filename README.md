@@ -3,18 +3,18 @@
 Fast, self-contained Triton + CUDA-Graph inference suite for **Basil-1B** — a 1B-parameter looped uniform-state block-diffusion language model (`block_size=32`, 14 physical DiT layers with 4× recurrent looping over layers 2–6, loophole self-conditioning) trained in **`~1.9 × 10²¹` FLOPs**.
 
 - **Checkpoints (HuggingFace, auto-downloaded on first run):**
-  - **[`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b)** — Base Post-Trained Basil-1B (`TSVM1`): recommended default (**`49.71%` @ `1,185 tok/s`**, lossless **`49.97%` @ `749 tok/s`**)
-  - **[`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)** — Temporal Self-Distillation (`TSD v1`): peak BF16 `prefix_eb` accuracy (**`50.93%` @ `903 tok/s`**) & peak FP8 speed (**`1,318–1,459 tok/s`**)
+  - **[`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b)** — Base Post-Trained **Basil-1B**: recommended default (**`49.71%` @ `1,185 tok/s`**, lossless **`49.97%` @ `749 tok/s`**)
+  - **[`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)** — **Basil-1B-TSD** (Temporal Self-Distillation): peak BF16 `prefix_eb` accuracy (**`50.93%` @ `903 tok/s`**) & peak FP8 speed (**`1,318–1,459 tok/s`**)
 - **Zero training-framework dependencies:** pure `PyTorch` + `Triton` + `safetensors` + `tokenizers` + `huggingface-hub` (no TorchTitan, no FlashAttention-3, no custom C++ builds)
 
 ---
 
-## Checkpoints: `basil-1b` (`TSVM1`) vs. `basil-1b-tsd` (`TSD v1`)
+## Checkpoints: `basil-1b` vs. `basil-1b-tsd`
 
 | Checkpoint | What It Is | When to Use It |
 | :--- | :--- | :--- |
-| **[`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b)** *(Base `TSVM1`)* | Standard post-trained Basil-1B built via orthogonal **Task-Singular-Vector Merging (TSVM)** of parallel Clipped-GDSD RL experts (Math, Code, STEM) on top of Stage-3 distillation. | **Default general-purpose checkpoint.** Highest lossless FP8 accuracy (`49.97% @ 749 tok/s`) and strongest balanced FP8 Gated-OF operating point (`49.71% @ 1,185 tok/s`). |
-| **[`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)** *(`TSD v1`)* | Trained on top of `Rhine-AI/basil-1b` using **Block-Wise Temporal Self-Distillation (`TSD`)** — distilling each block's commit-time top-$K$ teacher distribution to earlier denoising steps (top-$K$ $\text{JSD}_{0.5}$ + paired-seed frozen reverse-KL anchor on verified Math/Code/STEM rollouts). | **Speed-optimized / BF16 peak-accuracy checkpoint.** Sharpens early-step confidence to boost parallel acceptance by `+11–17%`, reaching **`1,318–1,459 tok/s`** in FP8 (`gated_of` / `self_of`, ~1 pp accuracy trade-off vs. `TSVM1`) and **`50.93% @ 903 tok/s`** in BF16 (`prefix_eb`). |
+| **[`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b)** *(Base Basil-1B)* | Standard post-trained Basil-1B built via orthogonal **Task-Singular-Vector Merging (TSVM)** of parallel Clipped-GDSD RL experts (Math, Code, STEM) on top of Stage-3 distillation. | **Default general-purpose checkpoint.** Highest lossless FP8 accuracy (`49.97% @ 749 tok/s`) and strongest balanced FP8 Gated-OF operating point (`49.71% @ 1,185 tok/s`). |
+| **[`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)** *(Basil-1B-TSD)* | Trained on top of `Rhine-AI/basil-1b` using **Block-Wise Temporal Self-Distillation (TSD)** — distilling each block's commit-time top-$K$ teacher distribution to earlier denoising steps (top-$K$ $\text{JSD}_{0.5}$ + paired-seed frozen reverse-KL anchor on verified Math/Code/STEM rollouts). | **Speed-optimized / BF16 peak-accuracy checkpoint.** Sharpens early-step confidence to boost parallel acceptance by `+11–17%`, reaching **`1,318–1,459 tok/s`** in FP8 (`gated_of` / `self_of`, ~1 pp accuracy trade-off vs. `basil-1b`) and **`50.93% @ 903 tok/s`** in BF16 (`prefix_eb`). |
 
 ---
 
@@ -34,7 +34,7 @@ uv run basil-infer --ckpt Rhine-AI/basil-1b --mode lossless --precision fp8
 # Fastest provably lossless mode: Commutative Recombining Order-DAG (~807 tok/s FP8 / ~691 tok/s BF16)
 uv run basil-infer --ckpt Rhine-AI/basil-1b --mode dag_order --precision fp8
 
-# TSD v1: Peak BF16 accuracy (50.93% @ 903 tok/s) & max FP8 speed (1,318 / 1,459 tok/s)
+# TSD: Peak BF16 accuracy (50.93% @ 903 tok/s) & max FP8 speed (1,318 / 1,459 tok/s)
 uv run basil-infer --ckpt Rhine-AI/basil-1b-tsd --mode prefix_eb --precision bf16
 uv run basil-infer --ckpt Rhine-AI/basil-1b-tsd --mode gated_of --precision fp8
 uv run basil-infer --ckpt Rhine-AI/basil-1b-tsd --mode self_of --precision fp8

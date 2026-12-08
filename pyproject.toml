@@ -1,7 +1,7 @@
 [project]
 name = "basil-infer"
 version = "0.1.0"
-description = "Minimal ultra-fast Triton + CUDA-Graph inference engine for Basil-1B (TSD v1 / TSVM1) block-diffusion LLM"
+description = "Minimal ultra-fast Triton + CUDA-Graph inference engine for Basil-1B block-diffusion LLM"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [

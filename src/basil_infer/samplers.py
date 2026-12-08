@@ -42,17 +42,17 @@ DECODE_PRESETS: dict[str, tuple[str, dict]] = {
     "stepwise": ("stepwise", {}),
     # Strict lossless self-speculative Mix-Order SSD (BF16 ~651 tok/s, FP8 ~761 tok/s)
     "lossless": ("eb_ssd", dict(gamma_draft=10.0, k_min=4, k_max=4, gamma_free=0.0, tau_free=0.0, mix_order=True)),
-    # Peak-accuracy TSD v1 BF16 mode: 50.93% full 2,483-Q avg @ 903 tok/s (BF16) / 1,035 tok/s (FP8)
+    # Peak-accuracy TSD BF16 mode: 50.93% full 2,483-Q avg @ 903 tok/s (BF16) / 1,035 tok/s (FP8)
     "prefix_eb": ("eb_ssd", dict(gamma_draft=1.0, k_min=1, k_max=6, gamma_free=0.15, tau_free=0.15, max_free=6, mix_order=False)),
     # Faster Prefix-EB (t030): ~1,126 tok/s FP8
     "prefix_eb_t030": ("eb_ssd", dict(gamma_draft=1.2, k_min=1, k_max=6, gamma_free=0.30, tau_free=0.30, max_free=8, mix_order=False)),
-    # Recommended fast Gated Order-Free + free commits: 1,185 tok/s (TSVM1 49.71%) / 1,318 tok/s (TSD v1 48.68%)
+    # Recommended fast Gated Order-Free + free commits: 1,185 tok/s (basil-1b 49.71%) / 1,318 tok/s (basil-1b-tsd 48.68%)
     "gated_of": ("gated_of", dict(k_min=3, k_max=11, tau_of=0.80, max_gap=0.25, tau_draft=1.20, gamma_free=0.15, tau_free=0.15, max_free=6)),
-    # Gated Order-Free with 0 free commits (tau_of=0.80, max_gap=0.25): 1,111 tok/s (TSVM1 49.78%) / 1,233 tok/s (TSD v1)
+    # Gated Order-Free with 0 free commits (tau_of=0.80, max_gap=0.25): 1,111 tok/s (basil-1b 49.78%) / 1,233 tok/s (basil-1b-tsd)
     "gated_of_nofree": ("gated_of", dict(k_min=3, k_max=11, tau_of=0.80, max_gap=0.25, tau_draft=1.20, gamma_free=0.0, tau_free=0.0)),
     # Conservative Gated Order-Free (0 free commits, tau_of=0.50, max_gap=0.15)
     "gated_of_strict": ("gated_of", dict(k_min=3, k_max=11, tau_of=0.50, max_gap=0.15, tau_draft=0.90, gamma_free=0.0, tau_free=0.0)),
-    # Max-speed unconstrained Order-Free (0 free commits): 1,459 tok/s FP8 (47.10% TSD v1)
+    # Max-speed unconstrained Order-Free (0 free commits): 1,459 tok/s FP8 (47.10% basil-1b-tsd)
     "self_of": ("gated_of", dict(k_min=11, k_max=11, tau_of=1e9, max_gap=1e9, tau_draft=0.0, gamma_free=0.0, tau_free=0.0)),
 }
 
