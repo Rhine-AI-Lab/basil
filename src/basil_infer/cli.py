@@ -15,7 +15,7 @@ from .res_sampler import generate_res
 from .samplers import DECODE_PRESETS, generate, generate_ancestral
 
 
-_LOCAL_CKPT = Path(__file__).resolve().parents[2] / "checkpoints" / "basil-1b-tsd-v1"
+_LOCAL_CKPT = Path(__file__).resolve().parents[2] / "checkpoints" / "basil-1b"
 DEFAULT_CKPT = str(_LOCAL_CKPT) if (_LOCAL_CKPT / "model.safetensors").exists() else "Rhine-AI/basil-1b"
 ALL_MODES = sorted(set(DECODE_PRESETS) | set(DAG_PRESETS) | {"ancestral", "res"})
 
