@@ -745,7 +745,7 @@ class DiTBackbone(nn.Module):
     def forward(
         self, hidden, positions, cond, attn_mask, cond_index=None,
         past_kvs=None, collect_kvs=False, return_latent=False, n_loops=None,
-        kv_stores=None,
+        kv_stores=None, loop_noise=None,
     ):
         """`hidden`: `(B, S, D)` embeddings. `positions`: `(B, S)`.
 
@@ -783,7 +783,11 @@ class DiTBackbone(nn.Module):
                     # Huginn's s_0: fresh N(0, I/d), redrawn every forward and
                     # independent of the input, which from here on reaches the
                     # core only through the write below.
-                    hidden = torch.randn_like(hidden) * self.hidden_size ** -0.5
+                    hidden = (
+                        loop_noise
+                        if loop_noise is not None
+                        else torch.randn_like(hidden) * self.hidden_size ** -0.5
+                    )
                 hidden = self.loop_write(hidden, write_src)
             return hidden, base_cond if loop_conds is None else loop_conds[iteration]
 

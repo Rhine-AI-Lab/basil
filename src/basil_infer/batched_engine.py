@@ -15,7 +15,13 @@ import torch
 import triton
 import triton.language as tl
 
-from .fast_engine import StaticFP8Linear, _Top1EntropyWorkspace, calibrate_and_apply_static_fp8, fresh_noise
+from .fast_engine import (
+    StaticFP8Linear,
+    _Top1EntropyWorkspace,
+    build_kv_slot_schedule,
+    calibrate_and_apply_static_fp8,
+    fresh_noise,
+)
 from .model import BasilInference
 
 
@@ -39,6 +45,8 @@ def _batched_varlen_kv_attn_kernel(
     pid = tl.program_id(0)
     b = pid // H
     h = pid % H
+    b_i64 = b.to(tl.int64)
+    h_i64 = h.to(tl.int64)
 
     kv_len = tl.load(kv_lens_ptr + b)
     do_write = tl.load(write_mask_ptr + b)
@@ -46,14 +54,17 @@ def _batched_varlen_kv_attn_kernel(
     offs_m = tl.arange(0, 32)
     offs_d = tl.arange(0, HEAD_DIM)
 
-    q = tl.load(q_ptr + b * sq_b + h * sq_h + offs_m[:, None] * sq_m + offs_d[None, :] * sq_d)
-    k_loc = tl.load(k_cur_ptr + b * sk_b + h * sk_h + offs_m[:, None] * sk_m + offs_d[None, :] * sk_d)
-    v_loc = tl.load(v_cur_ptr + b * sv_b + h * sv_h + offs_m[:, None] * sv_m + offs_d[None, :] * sv_d)
+    q = tl.load(q_ptr + b_i64 * sq_b + h_i64 * sq_h + offs_m[:, None] * sq_m + offs_d[None, :] * sq_d)
+    k_loc = tl.load(k_cur_ptr + b_i64 * sk_b + h_i64 * sk_h + offs_m[:, None] * sk_m + offs_d[None, :] * sk_d)
+    v_loc = tl.load(v_cur_ptr + b_i64 * sv_b + h_i64 * sv_h + offs_m[:, None] * sv_m + offs_d[None, :] * sv_d)
+
+    base_kc = k_cache_ptr + b_i64 * skc_b + h_i64 * skc_h
+    base_vc = v_cache_ptr + b_i64 * skc_b + h_i64 * skc_h
 
     if do_write != 0:
         dst_n = kv_len + offs_m
-        tl.store(k_cache_ptr + b * skc_b + h * skc_h + dst_n[:, None] * skc_n + offs_d[None, :] * skc_d, k_loc)
-        tl.store(v_cache_ptr + b * skc_b + h * skc_h + dst_n[:, None] * skc_n + offs_d[None, :] * skc_d, v_loc)
+        tl.store(base_kc + dst_n[:, None] * skc_n + offs_d[None, :] * skc_d, k_loc)
+        tl.store(base_vc + dst_n[:, None] * skc_n + offs_d[None, :] * skc_d, v_loc)
 
     qk_scale = SM_SCALE * 1.4426950408889634
     m_i = tl.full((32,), -1e30, dtype=tl.float32)
@@ -61,8 +72,6 @@ def _batched_varlen_kv_attn_kernel(
     acc = tl.zeros((32, HEAD_DIM), dtype=tl.float32)
 
     offs_n = tl.arange(0, BLOCK_N)
-    base_kc = k_cache_ptr + b * skc_b + h * skc_h
-    base_vc = v_cache_ptr + b * skc_b + h * skc_h
 
     n = 0
     while n < kv_len:
@@ -90,7 +99,7 @@ def _batched_varlen_kv_attn_kernel(
     acc = acc * alpha[:, None] + tl.dot(p.to(tl.bfloat16), v_loc)
 
     out = (acc / tl.maximum(l_i[:, None], 1e-12)).to(tl.bfloat16)
-    tl.store(out_ptr + b * so_b + h * so_h + offs_m[:, None] * so_m + offs_d[None, :] * so_d, out)
+    tl.store(out_ptr + b_i64 * so_b + h_i64 * so_h + offs_m[:, None] * so_m + offs_d[None, :] * so_d, out)
 
 
 @torch.library.custom_op("basil_infer::batched_varlen_kv_attn", mutates_args=("k_cache", "v_cache"))
@@ -147,6 +156,7 @@ class ContinuousBatchedBasilEngine:
         max_seq: int = 1536,
         precision: str = "bf16",
         use_compile: bool = True,
+        kv_last_loop: bool = False,
     ):
         if precision not in ("bf16", "fp8", "fp8_static"):
             raise ValueError(f"Unsupported precision={precision!r}; choose 'bf16' or 'fp8'")
@@ -157,6 +167,7 @@ class ContinuousBatchedBasilEngine:
         self.bs = int(bs)
         self.max_seq = ((int(max_seq) + self.B_sz - 1) // self.B_sz) * self.B_sz
         self.precision = "fp8_static" if precision == "fp8" else precision
+        self.kv_last_loop = bool(kv_last_loop)
 
         if not any(isinstance(m, StaticFP8Linear) for m in self.bb.modules()):
             inf.model.to(torch.bfloat16)
@@ -168,16 +179,20 @@ class ContinuousBatchedBasilEngine:
                 raise RuntimeError(f"FP8 requires SM90+ GPU, got SM{cap[0]}{cap[1]}; use precision='bf16'.")
             calibrate_and_apply_static_fp8(inf, include_lm_head=False)
 
-        schedule, _ = self.bb._schedule(None)
+        schedule, n_loops = self.bb._schedule(None)
         self.n_steps = len(schedule)
+        self.n_layers = len(self.bb.layers)
+        self.n_kv_slots, self._kv_slot_map = build_kv_slot_schedule(
+            schedule, self.n_layers, n_loops, self.kv_last_loop
+        )
         first_layer = next(iter(self.bb.layers.values()))
         self.n_heads = first_layer.n_heads
         self.hidden_size = self.bb.hidden_size
         self.head_dim = self.hidden_size // self.n_heads
         self.vocab_size = inf.model.output.out_features if hasattr(inf.model.output, "out_features") else inf.vocab_size
 
-        self.k_cache = torch.zeros((self.n_steps, self.bs, self.n_heads, self.max_seq, self.head_dim), dtype=torch.bfloat16, device=self.device)
-        self.v_cache = torch.zeros((self.n_steps, self.bs, self.n_heads, self.max_seq, self.head_dim), dtype=torch.bfloat16, device=self.device)
+        self.k_cache = torch.zeros((self.n_kv_slots, self.bs, self.n_heads, self.max_seq, self.head_dim), dtype=torch.bfloat16, device=self.device)
+        self.v_cache = torch.zeros((self.n_kv_slots, self.bs, self.n_heads, self.max_seq, self.head_dim), dtype=torch.bfloat16, device=self.device)
         self.top1_ws = _Top1EntropyWorkspace(self.bs * self.B_sz, self.vocab_size, self.device, split_v=8)
 
         self.s_xt = torch.zeros((self.bs, self.B_sz), dtype=torch.long, device=self.device)
@@ -187,12 +202,13 @@ class ContinuousBatchedBasilEngine:
         self.s_lf = torch.zeros((self.bs, 1, 1), dtype=torch.bfloat16, device=self.device)
         self.s_kv_lens = torch.zeros((self.bs,), dtype=torch.int32, device=self.device)
         self.s_write_mask = torch.zeros((self.bs,), dtype=torch.int32, device=self.device)
+        self.s_zero_write_mask = torch.zeros((self.bs,), dtype=torch.int32, device=self.device)
 
         self._kv_stores = [
-            (lambda q, k, v, s=step: batched_varlen_kv_attn(
-                q, k, v, self.k_cache[s], self.v_cache[s], self.s_kv_lens, self.s_write_mask
+            (lambda q, k, v, s=slot, wm=(self.s_write_mask if can_write else self.s_zero_write_mask): batched_varlen_kv_attn(
+                q, k, v, self.k_cache[s], self.v_cache[s], self.s_kv_lens, wm
             ))
-            for step in range(self.n_steps)
+            for slot, can_write in self._kv_slot_map
         ]
 
         def _raw_step(xt, pos, sig, lat, lf):
@@ -225,6 +241,10 @@ class ContinuousBatchedBasilEngine:
             )
         self.s_kv_lens.zero_()
         self.s_write_mask.zero_()
+
+    @property
+    def kv_cache_nbytes(self) -> int:
+        return int(self.k_cache.nbytes + self.v_cache.nbytes)
 
     @torch.no_grad()
     def generate_batch(

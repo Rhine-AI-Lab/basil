@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import torch
 import torch.nn.functional as F
 
-from .fast_engine import SigmaFastBlockEngine, fresh_noise
+from .fast_engine import SigmaFastBlockEngine, derive_block_seed, fresh_noise
 from .model import BasilInference, X0KVCache
 
 
@@ -58,7 +58,13 @@ DECODE_PRESETS: dict[str, tuple[str, dict]] = {
 
 
 @torch.no_grad()
-def generate_stepwise(engine: SigmaFastBlockEngine, prompt: list[int], *, max_new_tokens: int = 1024) -> tuple[list[int], HybridStats]:
+def generate_stepwise(
+    engine: SigmaFastBlockEngine,
+    prompt: list[int],
+    *,
+    max_new_tokens: int = 1024,
+    seed: int | None = None,
+) -> tuple[list[int], HybridStats]:
     """Reference stepwise commit_k=1 block-diffusion sampler."""
     t0 = time.time()
     stats = HybridStats()
@@ -84,7 +90,7 @@ def generate_stepwise(engine: SigmaFastBlockEngine, prompt: list[int], *, max_ne
     for b in range(first_block, last_block + 1):
         lo, hi = b * B_sz, (b + 1) * B_sz
         if engine.cache_len < lo:
-            stats.forward_passes += engine.extend_cache(x0, lo)
+            stats.forward_passes += engine.extend_cache(x0, lo, seed=seed, prompt_ids=prompt)
 
         cols = torch.arange(lo, hi, device=device)
         valid = (cols >= p_len) & (cols < end_pos)
@@ -92,13 +98,14 @@ def generate_stepwise(engine: SigmaFastBlockEngine, prompt: list[int], *, max_ne
         if n_valid == 0:
             continue
 
-        xt = torch.where(valid.unsqueeze(0), fresh_noise(inf, (1, B_sz)), x0[:, lo:hi])
+        xt = torch.where(valid.unsqueeze(0), fresh_noise(inf, (1, B_sz), seed=seed, prompt_ids=prompt, block_idx=b), x0[:, lo:hi])
         frozen = torch.zeros(B_sz, dtype=torch.bool, device=device)
         latent_cur = None
 
         for step in range(n_valid):
             open_pos = valid & ~frozen
-            drawn, scores, _, lat_out = engine.forward_block(xt, b, alphas[step : step + 1].reshape(1, 1), latent_cur)
+            ns = derive_block_seed(seed, prompt, (b << 12) | step) if seed is not None else None
+            drawn, scores, _, lat_out = engine.forward_block(xt, b, alphas[step : step + 1].reshape(1, 1), latent_cur, noise_seed=ns)
             stats.forward_passes += 1
             latent_cur = lat_out
             pick = scores[0].masked_fill(~open_pos, float("-inf")).argmax()
@@ -134,6 +141,7 @@ def generate_eb_ssd(
     tau_free: float = 0.0,
     max_free: int = 6,
     mix_order: bool = False,
+    seed: int | None = None,
 ) -> tuple[list[int], HybridStats]:
     """Self-Speculative Decoding (lossless Mix-Order SSD and Prefix-EB)."""
     t0 = time.time()
@@ -168,7 +176,7 @@ def generate_eb_ssd(
     for b in range(first_block, last_block + 1):
         lo, hi = b * B_sz, (b + 1) * B_sz
         if engine.cache_len < lo:
-            stats.forward_passes += engine.extend_cache(x0, lo)
+            stats.forward_passes += engine.extend_cache(x0, lo, seed=seed, prompt_ids=prompt)
 
         cols = torch.arange(lo, hi, device=device)
         valid = (cols >= p_len) & (cols < end_pos)
@@ -176,11 +184,12 @@ def generate_eb_ssd(
         if n_open == 0:
             continue
 
-        xt = torch.where(valid.unsqueeze(0), fresh_noise(inf, (1, B_sz)), x0[:, lo:hi])
+        xt = torch.where(valid.unsqueeze(0), fresh_noise(inf, (1, B_sz), seed=seed, prompt_ids=prompt, block_idx=b), x0[:, lo:hi])
         frozen = torch.zeros(B_sz, dtype=torch.bool, device=device)
 
         step = 0
-        d0, c0, e0, lat0 = engine.forward_block(xt, b, alphas[0:1].reshape(1, 1), None)
+        ns0 = derive_block_seed(seed, prompt, (b << 12) | 0) if seed is not None else None
+        d0, c0, e0, lat0 = engine.forward_block(xt, b, alphas[0:1].reshape(1, 1), None, noise_seed=ns0)
         stats.forward_passes += 1
         d_cur.copy_(d0[0])
         c_cur.copy_(c0[0])
@@ -272,8 +281,9 @@ def generate_eb_ssd(
                         n_nodes += 1
 
             stats.total_tree_nodes += n_nodes
+            ns_v = derive_block_seed(seed, prompt, (b << 12) | (step + 1)) if seed is not None else None
             drawn_batch, scores_batch, ent_batch, lat_out = engine.forward_block(
-                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], lat_cur_buf
+                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], lat_cur_buf, noise_seed=ns_v
             )
             stats.forward_passes += 1
 
@@ -353,6 +363,7 @@ def generate_gated_orderfree(
     gamma_free: float = 0.0,
     tau_free: float = 0.0,
     max_free: int = 6,
+    seed: int | None = None,
 ) -> tuple[list[int], HybridStats]:
     """Confidence/Entropy-Gated Order-Free Self-Speculative Decoding (1 pass/iter, 0 leakage)."""
     t0 = time.time()
@@ -387,7 +398,7 @@ def generate_gated_orderfree(
     for b in range(first_block, last_block + 1):
         lo, hi = b * B_sz, (b + 1) * B_sz
         if engine.cache_len < lo:
-            stats.forward_passes += engine.extend_cache(x0, lo)
+            stats.forward_passes += engine.extend_cache(x0, lo, seed=seed, prompt_ids=prompt)
 
         cols = torch.arange(lo, hi, device=device)
         valid = (cols >= p_len) & (cols < end_pos)
@@ -395,11 +406,12 @@ def generate_gated_orderfree(
         if n_open == 0:
             continue
 
-        xt = torch.where(valid.unsqueeze(0), fresh_noise(inf, (1, B_sz)), x0[:, lo:hi])
+        xt = torch.where(valid.unsqueeze(0), fresh_noise(inf, (1, B_sz), seed=seed, prompt_ids=prompt, block_idx=b), x0[:, lo:hi])
         frozen = torch.zeros(B_sz, dtype=torch.bool, device=device)
 
         step = 0
-        d0, c0, e0, lat0 = engine.forward_block(xt, b, alphas[0:1].reshape(1, 1), None)
+        ns0 = derive_block_seed(seed, prompt, (b << 12) | 0) if seed is not None else None
+        d0, c0, e0, lat0 = engine.forward_block(xt, b, alphas[0:1].reshape(1, 1), None, noise_seed=ns0)
         stats.forward_passes += 1
         d_cur.copy_(d0[0])
         c_cur.copy_(c0[0])
@@ -471,8 +483,9 @@ def generate_gated_orderfree(
                 nodes_alpha_buf[j, 0] = alphas[min(step + j, B_sz - 1)]
 
             stats.total_tree_nodes += n_nodes
+            ns_v = derive_block_seed(seed, prompt, (b << 12) | (step + 1)) if seed is not None else None
             drawn_batch, scores_batch, ent_batch, lat_out = engine.forward_block(
-                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], lat_cur_buf
+                nodes_xt_buf[:n_nodes], b, nodes_alpha_buf[:n_nodes], lat_cur_buf, noise_seed=ns_v
             )
             stats.forward_passes += 1
 
@@ -552,6 +565,7 @@ def generate(
     mode: str = "gated_of",
     max_new_tokens: int = 1024,
     think: bool = True,
+    seed: int | None = None,
 ) -> tuple[str, HybridStats]:
     """High-level generation helper accepting either a raw prompt string or pre-encoded token IDs."""
     if mode not in DECODE_PRESETS:
@@ -559,11 +573,11 @@ def generate(
     prompt_ids = engine.inf.build_prompt(prompt, max_new_tokens, think=think) if isinstance(prompt, str) else list(prompt)
     kind, kw = DECODE_PRESETS[mode]
     if kind == "stepwise":
-        tok_ids, stats = generate_stepwise(engine, prompt_ids, max_new_tokens=max_new_tokens)
+        tok_ids, stats = generate_stepwise(engine, prompt_ids, max_new_tokens=max_new_tokens, seed=seed)
     elif kind == "eb_ssd":
-        tok_ids, stats = generate_eb_ssd(engine, prompt_ids, max_new_tokens=max_new_tokens, **kw)
+        tok_ids, stats = generate_eb_ssd(engine, prompt_ids, max_new_tokens=max_new_tokens, seed=seed, **kw)
     else:
-        tok_ids, stats = generate_gated_orderfree(engine, prompt_ids, max_new_tokens=max_new_tokens, **kw)
+        tok_ids, stats = generate_gated_orderfree(engine, prompt_ids, max_new_tokens=max_new_tokens, seed=seed, **kw)
     return engine.inf.decode(tok_ids, skip_special_tokens=False), stats
 
 
