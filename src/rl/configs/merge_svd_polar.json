@@ -1,0 +1,7 @@
+{
+  "mode": "svd_polar",
+  "rank_fracs": [0.55, 0.35, 0.10],
+  "weights": [1.0, 0.55, 0.30],
+  "radius": 0.95,
+  "lock_control": true
+}
