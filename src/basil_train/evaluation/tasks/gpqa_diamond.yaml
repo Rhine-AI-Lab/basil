@@ -1,0 +1,24 @@
+# Our lm-eval task (loaded when eval.builtin_tasks = false). Prompt: the benchmark's
+# original problem text, zero-shot by default; scoring matched to SFT (see utils.py).
+# Source and revision: the ones the training data was decontaminated against.
+task: gpqa_diamond
+dataset_path: fingertap/GPQA-Diamond
+dataset_kwargs:
+  revision: 68be7564497676e07a77a042fdb587deb88c51c3
+test_split: test
+output_type: generate_until
+doc_to_text: !function utils.gpqa_prompt
+doc_to_target: "{{answer}}"
+num_fewshot: 0
+generation_kwargs:
+  until: []
+process_results: !function utils.process_gpqa
+metric_list:
+  - metric: exact_match
+    aggregation: mean
+    higher_is_better: true
+  - metric: answered_rate
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

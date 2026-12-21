@@ -1,0 +1,39 @@
+# The final SFT checkpoint on the code tasks, GENERATION ONLY: predict_only runs no
+# model-written code; the outputs are scored later (that step executes the code):
+#   uv run python src/basil_train/scripts/eval_launch.py src/basil_train/configs/eval/final_code.toml [--dry-run]
+#   uv run --group eval python src/basil_train/scripts/eval_score.py outputs/evals/03_final_generative/final_code_think_l4_8k/{humaneval,mbpp}
+# Decode settings as src/basil_train/configs/eval/final.toml.
+
+[eval]
+name = "final_code_think_l4_8k"
+tasks = ["humaneval", "mbpp"]      # 164 and 500 problems
+num_fewshot = "default"
+limit = 0
+limit_per_task = {}
+shards = 8                         # jobs per task (every 8th doc each), merged when all are done
+gpus = [0, 1, 2, 3, 4, 5, 6, 7]    # GPUs missing on the node are never picked
+output_dir = "outputs/evals"
+builtin_tasks = false              # our tasks: the last code block of the final answer
+allow_code_execution = false
+predict_only = true                # save the outputs, score nothing
+
+[model]
+run = "outputs/sft_1b_w2048_sftv3_decay"
+checkpoint = "${CKPT_ROOT}/sft"
+step = "last"                      # 39400
+weights = "ema"
+
+[inference]
+think = true
+loops = 4
+decoder = "confidence"
+commit_k = 1
+score = "top1"
+temperature = 0.0
+top_p = 1.0
+dry_multiplier = 0.0
+max_new_tokens = 8192
+think_budget = 0
+engine = true
+batch_size = 48
+seed = 1234

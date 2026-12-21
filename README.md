@@ -23,7 +23,7 @@ Fast, self-contained Triton + CUDA-Graph inference suite for **Basil-1B** — a 
 - **Checkpoints (HuggingFace, auto-downloaded on first run):**
   - **[`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b)** — Base Post-Trained **Basil-1B**: recommended default (**`49.71%` @ `1,185 tok/s`**, lossless **`49.97%` @ `749 tok/s`**)
   - **[`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)** — **Basil-1B-TSD** (Temporal Self-Distillation): peak BF16 `prefix_eb` accuracy (**`50.93%` @ `903 tok/s`**) & peak FP8 speed (**`1,318–1,459 tok/s`**)
-- **Zero training-framework dependencies:** pure `PyTorch` + `Triton` + `safetensors` + `tokenizers` + `huggingface-hub` (no TorchTitan, no FlashAttention-3, no custom C++ builds)
+- **Zero training-framework dependencies for inference:** pure `PyTorch` + `Triton` + `safetensors` + `tokenizers` + `huggingface-hub` (no TorchTitan, no FlashAttention-3, no custom C++ builds); the training code is an optional extra (`uv sync --extra train`)
 
 ---
 
@@ -90,6 +90,9 @@ uv run basil-infer --ckpt Rhine-AI/basil-1b --batch-size 8 --batched-mode eb_t03
 # Classic diffusion samplers (Ancestral uniform posterior & Rolling Entropy Sampling)
 uv run basil-infer --ckpt Rhine-AI/basil-1b --mode ancestral --steps-per-block 32 --temperature 0.0
 uv run basil-infer --ckpt Rhine-AI/basil-1b --mode res --gamma 0.15 --min-shift 8
+
+# Intermediate pretraining / SFT checkpoints: a folder of Rhine-AI/basil-1b-checkpoints
+uv run basil-infer --ckpt Rhine-AI/basil-1b-checkpoints/sft/step-39400 --mode gated_of --precision bf16
 ```
 
 > **Precision note:** `--precision bf16` works on any modern CUDA GPU. `--precision fp8` uses Hopper/Blackwell (`SM90+`) static per-tensor `float8_e4m3fn` (`torch._scaled_mm`) while keeping `lm_head` in `BF16` for zero quantization accuracy loss.
@@ -173,7 +176,34 @@ src/basil_infer/
 ├── batched_engine.py  # Continuous-batching variable-KV-len Triton FlashAttention engine (bs=1..64)
 ├── res_sampler.py     # Rolling Entropy Sampling (RES, arXiv:2611.29066)
 └── cli.py             # `basil-infer` CLI entrypoint
+
+src/basil_train/       # optional: the pretraining + SFT code (`uv sync --extra train`)
+├── duo/               # DiT, block-diffusion mask, packing, DUO loss, data loaders
+├── titan/             # the trainer, built on TorchTitan (FSDP2/HSDP, compile, FP8)
+├── evaluation/        # lm-eval-harness wrapper and task definitions
+├── configs/           # Basil-1B's pretraining and SFT configs, plus a general fine-tuning config
+├── preprocessing/     # tokenize your own data; rebuild our training mixture from its recipe
+└── scripts/           # train.sh, tokenize_data.py, reproduce_data.py, export_hf.py, sample.py, eval_*.py
 ```
+
+---
+
+## Training and Fine-Tuning
+
+The code that pretrained and fine-tuned Basil-1B lives in [`src/basil_train/`](src/basil_train/).
+Its dependencies are an optional extra, so the inference install above stays as it is:
+
+```bash
+uv sync --extra train
+```
+
+- **Fine-tune a released checkpoint on your data:** tokenize jsonl / parquet files with
+  `tokenize_data.py`, train with `configs/stages/finetune.toml` (starts from `Rhine-AI/basil-1b`
+  by default), export with `export_hf.py` and decode with `basil-infer`. Step by step:
+  [FINETUNING.md](src/basil_train/FINETUNING.md).
+- **Reproduce Basil-1B's pretraining and SFT:** the stage configs we trained with, see
+  [src/basil_train/README.md](src/basil_train/README.md). The post-training stages behind the
+  released checkpoints (distillation, GDSD RL, TSVM merging, TSD) are not part of this release.
 
 ---
 

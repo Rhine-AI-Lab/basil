@@ -1,0 +1,28 @@
+# Our lm-eval task (loaded when eval.builtin_tasks = false). Prompt: the benchmark's
+# original problem text, zero-shot by default; scoring matched to SFT (see utils.py).
+# Source and revision: the ones the training data was decontaminated against.
+task: gsm8k
+dataset_path: openai/gsm8k
+dataset_name: main
+dataset_kwargs:
+  revision: 740312add88f781978c0658806c59bc2815b9866
+test_split: test
+fewshot_split: train
+output_type: generate_until
+doc_to_text: "{{question}}"
+doc_to_target: !function utils.gsm8k_target
+target_delimiter: "\n\n"
+fewshot_delimiter: "\n\n"
+num_fewshot: 0
+generation_kwargs:
+  until: []
+process_results: !function utils.process_gsm8k
+metric_list:
+  - metric: exact_match
+    aggregation: mean
+    higher_is_better: true
+  - metric: boxed_rate
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

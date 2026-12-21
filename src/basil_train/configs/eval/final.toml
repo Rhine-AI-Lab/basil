@@ -1,0 +1,42 @@
+# The final SFT checkpoint (end of the LR decay, step 39,400) on every
+# math and STEM generation task, each task sharded over the GPUs.
+#   uv run python src/basil_train/scripts/eval_launch.py src/basil_train/configs/eval/final.toml [--dry-run]
+# Variations (each becomes its own run name):
+#   --set inference.think_budget=2048     force </think> after 2,048 tokens
+#   --set inference.think=false           no-think mode
+# Scoring is our tasks' (builtin_tasks = false): the last \boxed{} after </think>.
+# Code (humaneval, mbpp) executes model-written code: src/basil_train/configs/eval/example_code.toml.
+
+[eval]
+name = "final_think_l4_8k"
+tasks = ["gsm8k", "math500", "aime24", "aime25", "gpqa_diamond", "mmlu_pro"]
+num_fewshot = "default"
+limit = 0                          # all samples: MMLU-Pro is ordered by category, so a
+                                   #   limit keeps only its first categories (256 = business only)
+limit_per_task = {}
+shards = 8                         # jobs per task (every 8th doc each), merged when all are done
+gpus = [0, 1, 2, 3, 4, 5, 6, 7]    # GPUs missing on the node are never picked
+output_dir = "outputs/evals"
+builtin_tasks = false
+allow_code_execution = false
+
+[model]
+run = "outputs/sft_1b_w2048_sftv3_decay"
+checkpoint = "${CKPT_ROOT}/sft"
+step = "last"                      # 39400
+weights = "ema"
+
+[inference]
+think = true
+loops = 4
+decoder = "confidence"
+commit_k = 1
+score = "top1"
+temperature = 0.0
+top_p = 1.0
+dry_multiplier = 0.0               # off
+max_new_tokens = 8192
+think_budget = 0
+engine = true
+batch_size = 48
+seed = 1234

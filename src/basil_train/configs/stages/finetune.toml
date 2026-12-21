@@ -1,0 +1,91 @@
+# General-purpose fine-tuning config, layered on configs/duodit_1b_w2048.toml.
+# Starts from a released checkpoint (or any trainer checkpoint) and trains on
+# your own tokenized data. FINETUNING.md walks through every field; the ones you
+# will usually change are marked CHANGE.
+#
+#   STAGE_CONFIG=src/basil_train/configs/stages/finetune.toml \
+#   GPUS=0,1,2,3 RUN_NAME=my_finetune CKPT_ROOT=/path/to/checkpoints \
+#   src/basil_train/scripts/train.sh
+#
+# Overrides go in EXTRA_ARGS, e.g. EXTRA_ARGS="--optimizer.lr 1e-5 --training.steps 500".
+
+[stage]
+name = "finetune"
+# CHANGE: where the weights come from. Any of:
+#   "Rhine-AI/basil-1b"                     a Hugging Face checkpoint (downloaded once, then cached)
+#   "Rhine-AI/basil-1b@<revision>"          a branch, tag or commit of it
+#   "/path/to/folder"                       a local folder with model.safetensors (+ config.json, tokenizer/)
+#   "${CKPT_ROOT}/sft/step-last"            a trainer checkpoint (latest step, or step-<n>)
+init_from = "Rhine-AI/basil-1b"
+# "raw" for a released checkpoint (it holds one set of weights). For a trainer
+# checkpoint, "ema" picks its EMA shadow instead of the live weights.
+init_weights = "raw"
+# false: every tensor must be in the checkpoint (the architecture is unchanged).
+allow_new_params = false
+
+[model]
+# Empty: use the tokenizer/ folder that comes with a released checkpoint.
+# Set it (or --model.tokenizer_path) when init_from is a trainer checkpoint.
+tokenizer_path = ""
+
+[optimizer]
+# CHANGE: the peak LR. Basil-1B's SFT ran at 1.2e-4 over 40B tokens; for a
+# small dataset start lower (3e-5) and sweep e.g. 1e-5 .. 1.2e-4.
+lr = 3e-5
+
+[lr_scheduler]
+warmup_steps = 20
+# Constant after warmup, then a linear decay to zero over the last 20% of steps.
+decay_ratio = 0.2
+decay_type = "linear"
+min_lr_factor = 0.0
+
+[training]
+# CHANGE: steps = epochs * (train tokens / tokens_per_step), roughly; packing
+# leaves a few % of every row as padding. `src/basil_train/scripts/check_packing.py`
+# prints exactly how your data packs.
+steps = 1_000
+# Every document must fit in one row: longer ones are dropped and counted.
+# 8,192 for documents up to ~8k tokens, 16,384 (with local_batch_size = 1)
+# for longer ones.
+seq_len = 8_192
+tokens_per_step = 262_144      # 32 rows of 8,192 tokens per optimizer step
+local_batch_size = 2           # rows per GPU per micro-step; accumulation is derived
+
+[data]
+# CHANGE: the stage written by src/basil_train/scripts/tokenize_data.py.
+tokenized_stage = "${TOKENIZED_ROOT}/stages/finetune"
+pack_lookahead = 16
+# Chat data (prompt / reasoning / answer): true, as in SFT, so the answer
+# starts on its own diffusion block. Plain-text data: false.
+align_prompt_to_block = true
+# Chat data only: the fraction of rows with reasoning trained in no-think mode
+# (reasoning dropped). Basil-1B's SFT used 0.1; 0.0 keeps every row as is.
+reasoning_drop_prob = 0.0
+
+[ema]
+# An EMA over a short run lags the weights; off, the checkpoint holds the
+# trained weights only (export them with --weights raw).
+enable = false
+
+[checkpoint]
+folder = "${CKPT_ROOT}/finetune"
+interval_tokens = 0            # save every `interval` steps (and always the last)
+interval = 500
+last_save_model_only = false
+
+[metrics]
+# true to log to Weights & Biases (needs WANDB_API_KEY in the environment).
+enable_wandb = false
+enable_tensorboard = true
+
+[validation]
+freq = 100
+steps = 8
+per_source = true
+
+[parallelism]
+# Plain FSDP over the GPUs of one node. For HSDP set replicate x shard = number
+# of GPUs, e.g. 2 x 4 on 8 GPUs (as Basil-1B's pretraining and SFT).
+data_parallel_replicate_degree = 1
+data_parallel_shard_degree = -1

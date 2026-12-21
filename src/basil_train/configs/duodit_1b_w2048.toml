@@ -1,0 +1,78 @@
+# Basil-1B's model config: the architecture and the settings every stage shares.
+# Layer a stage config on top: --job.config_file src/basil_train/configs/duodit_1b_w2048.toml
+#                              --job.config_file src/basil_train/configs/stages/pretrain.toml
+# The stored stack has 14 blocks. Blocks 2..6 are looped, giving an expected
+# executed depth of 9 + 5 * 2.5 = 21.5 blocks during training.
+[model]
+flavor = "1b_w2048"           # 2048 x 14 blocks, 32 heads, cond_dim 128
+tokenizer_path = "${TOKENIZER_PATH}"
+rotary_base = 500_000         # RoPE base for all stages (final context 16k)
+
+[tokenizer.special]           # the tokenizer's chat-template tokens
+im_start = "<|im_start|>"
+im_end = "<|im_end|>"
+think = "<think>"
+think_end = "</think>"
+eos = "<|endoftext|>"
+pad = "<|pad|>"
+
+[diffusion]
+block_size = 32
+noise_schedule = "log-linear"
+loss_reduction = "token"
+causal_x0 = false
+causal_xt = false
+use_flex_attention = true
+loophole = true
+loophole_self_cond_rate = 0.9
+
+[loop]
+layers = [2, 3, 4, 5, 6]
+train_max_loops = 4
+inference_loops = 4
+input_injection = "prelude"
+state_init = "noise"           # the loop starts from fresh noise each forward
+iter_conditioning = false
+
+[optimizer]
+name = "Muon"
+lr = 1e-3
+weight_decay = 0.1
+weight_decay_1d = false        # norms, biases, embeddings not decayed
+beta1 = 0.9
+beta2 = 0.95
+momentum = 0.95
+muon_adjust_lr = "match_rms_adamw"
+muon_split_qkv = true
+
+[training]
+seq_len = 8192
+tokens_per_step = 1_048_576
+local_batch_size = 16          # max microbatch; accumulation derived
+max_norm = 1.0
+
+[checkpoint]
+enable = true
+interval_tokens = 5_000_000_000
+keep_latest_k = 0
+async_mode = "async"
+
+[ema]
+enable = true
+decay = 0.999
+
+[debug]
+seed = 42
+reseed_rng_each_step = true
+
+[compile]
+enable = true
+
+[metrics]
+log_freq = 20
+enable_wandb = true
+
+[validation]
+enable = true
+freq = 250
+steps = 20

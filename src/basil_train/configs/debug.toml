@@ -1,0 +1,62 @@
+# Smoke runs: the `debug` flavor (128 x 4 blocks, looped, with loopholing) on
+# one parquet file per source. Flavor and stage in one file.
+#   DATA_ROOT=.../data/processed TOKENIZER_PATH=... \
+#   MODEL_CONFIG=src/basil_train/configs/debug.toml src/basil_train/scripts/train.sh
+[job]
+description = "debug smoke run"
+
+[model]
+flavor = "debug"
+tokenizer_path = "${TOKENIZER_PATH}"
+rotary_base = 500_000         # RoPE base for all stages (final context 16k)
+
+[diffusion]
+block_size = 32
+
+[training]
+seq_len = 8192                 # real documents run ~1k-8k tokens
+tokens_per_step = 32_768       # 4 rows: 2 per microbatch x 2 accumulation
+local_batch_size = 2
+steps = 40
+
+[optimizer]
+lr = 3e-3
+
+[lr_scheduler]
+warmup_steps = 5
+decay_ratio = 0.2
+min_lr_factor = 0.1
+
+[data]
+pack_lookahead = 16
+val_ratio = 0.01
+[[data.sources]]
+name = "rqa"
+path = "${DATA_ROOT}/nemotron-pretraining-rqa/part_000000.parquet"
+kind = "pretrain"
+weight = 0.5
+[[data.sources]]
+name = "math_sft"
+path = "${DATA_ROOT}/nemotron-sft-math-v4-cot-8k-dedup/train-00000-of-00012.parquet"
+kind = "sft"
+weight = 0.5
+
+[training.dataloader]
+num_workers = 2
+
+[checkpoint]
+folder = "checkpoint"
+interval = 20
+interval_tokens = 0
+async_mode = "disabled"
+
+[ema]
+start_step = 10
+
+[metrics]
+log_freq = 5
+enable_wandb = false
+
+[validation]
+freq = 20
+steps = 4

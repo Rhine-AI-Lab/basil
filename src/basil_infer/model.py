@@ -256,19 +256,27 @@ class BasilInference:
 
 
 def resolve_checkpoint_dir(ckpt_or_repo: str | Path, *, revision: str | None = None, token: str | None = None) -> Path:
-    """Resolve a local checkpoint directory or auto-download from HuggingFace Hub (`org/repo`)."""
+    """Resolve a local checkpoint directory or auto-download from HuggingFace Hub: `org/repo`, or a folder of
+    a repo, `org/repo/path/to/folder` (e.g. `Rhine-AI/basil-1b-checkpoints/sft/step-39400`). Only the
+    config, weights and tokenizer are downloaded."""
     local = Path(ckpt_or_repo).expanduser()
     if local.is_dir() and (local / "model.safetensors").exists():
         return local.resolve()
     from huggingface_hub import snapshot_download
 
+    parts = str(ckpt_or_repo).strip("/").split("/")
+    repo_id, folder = "/".join(parts[:2]), "/".join(parts[2:])
+    prefix = f"{folder}/" if folder else ""
     downloaded = snapshot_download(
-        repo_id=str(ckpt_or_repo),
+        repo_id=repo_id,
         revision=revision,
         token=token,
-        allow_patterns=["config.json", "model.safetensors", "tokenizer/*"],
+        allow_patterns=[f"{prefix}config.json", f"{prefix}model.safetensors", f"{prefix}tokenizer/*"],
     )
-    return Path(downloaded)
+    path = Path(downloaded) / folder
+    if not (path / "model.safetensors").exists():
+        raise FileNotFoundError(f"{ckpt_or_repo}: no model.safetensors in {repo_id}" + (f" under {folder}/" if folder else ""))
+    return path
 
 
 def load_basil_checkpoint(

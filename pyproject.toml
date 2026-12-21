@@ -1,7 +1,7 @@
 [project]
 name = "basil-infer"
 version = "0.1.0"
-description = "Minimal ultra-fast Triton + CUDA-Graph inference engine for Basil-1B block-diffusion LLM"
+description = "Minimal ultra-fast Triton + CUDA-Graph inference engine for Basil-1B block-diffusion LLM, plus its optional training code"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -12,15 +12,37 @@ dependencies = [
     "huggingface-hub>=0.25.0",
 ]
 
+[project.optional-dependencies]
+# Training (src/basil_train): `uv sync --extra train`.
+train = [
+    "torchdata>=0.8.0",  # StatefulDataLoader
+    "datasets>=2.21.0",  # memory-mapped Arrow for the parquet loader
+    "pyarrow<26",  # pyarrow 26 needs numpy>=2
+    "numpy<2.0",
+    "tyro",
+    "tomli>=1.1.0",
+    "wandb>=0.28.2",
+    "tensorboard",
+]
+# FP8 training through `--model.converters quantize.linear.float8`.
+fp8 = ["torchao>=0.18.0"]
+
+[dependency-groups]
+# Evaluation of training checkpoints: `uv sync --extra train --group eval`.
+eval = [
+    "lm-eval[math]==0.4.13",
+]
+
 [project.scripts]
 basil-infer = "basil_infer.cli:main"
+basil-train = "basil_train.titan.train:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/basil_infer"]
+packages = ["src/basil_infer", "src/basil_train"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu130" }
