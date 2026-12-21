@@ -1,0 +1,55 @@
+# An eval config: ONE setting (checkpoint + decode settings) and a list of tasks.
+# Each task is one job on one idle GPU, or `shards` jobs (src/basil_train/scripts/eval_launch.py).
+# A fast smoke run of every task over all idle GPUs:
+#   --set eval.limit=32 --set eval.shards=2
+# Other variations are their own config file or a --set override, e.g.
+#   uv run python src/basil_train/scripts/eval_launch.py src/basil_train/configs/eval/example.toml \
+#       --set inference.loops=1 --set inference.think=false
+# Needs the eval dependency group: uv sync --group eval
+# Results: <output_dir>/<name>/<task>/results.json (+ samples.jsonl).
+
+[eval]
+name = "example_think_l4"
+tasks = ["gsm8k", "math500", "aime24", "aime25", "gpqa_diamond", "mmlu_pro"]  # src/basil_train/evaluation/tasks/*.yaml
+num_fewshot = "default"            # "default" (the task's own) | 0 | N
+limit = 0                          # samples per task; 0 = all
+limit_per_task = {}                # per-task exceptions, e.g. { mmlu_pro = 500, aime24 = 0 }
+shards = 4                         # jobs per task (every 4th doc each), merged when all are done
+gpus = [0, 1, 2, 3, 4, 5, 6, 7]    # allowed GPUs; a job starts only on an idle one
+output_dir = "outputs/evals"
+builtin_tasks = false              # false: our tasks in src/basil_train/evaluation/tasks (original problem
+                                   #   text, SFT-matched scoring, decontamination-pinned data)
+allow_code_execution = false       # true for code tasks (HumanEval, MBPP)
+
+[model]
+run = "outputs/pretrain"          # the training run's dump folder (config.json)
+checkpoint = "${CKPT_ROOT}/pretrain"
+step = "last"                      # or a step number
+weights = "ema"                    # "ema" | "raw" (a run without [ema] has raw only)
+
+[inference]
+think = true                       # think mode (pre-fill <think>) or no-think
+loops = 4                          # loop count S for every forward
+decoder = "confidence"             # "confidence" | "ancestral" | "entropy"
+steps_per_block = 32               # ancestral: passes per 32-token block
+commit_k = 1                       # confidence: positions committed per pass
+score = "top1"                     # confidence: top1 | margin | entropy
+temperature = 0.0
+top_p = 1.0
+# entropy decoder only:
+max_passes = 0                     # pass budget per block; 0 = block size
+entropy_budget = 0.1               # cumulative entropy of the draws one pass keeps
+stop_entropy = 0.005               # a block stops once settled at this mean entropy
+tau_max = 0.8                      # temperature schedule, tau_max -> tau_min
+tau_min = 0.4
+noise_level = "kept"               # alpha = clean fraction ("kept") | pass count ("schedule")
+# confidence decoder only: DRY repetition penalty (0 = off)
+dry_multiplier = 0.0               # a token extending an n-token copy loses mult * base^(n - allowed)
+dry_base = 1.75
+dry_allowed_length = 4             # copies up to this length are free
+dry_window = 2048                  # answer tokens searched for earlier copies
+max_new_tokens = 4096              # overrides every task's own budget
+think_budget = 0                   # think mode: close </think> after N tokens; 0 = never
+engine = true                      # duo.engine (continuous batching); false: duo.sampler
+batch_size = 32                    # requests decoded at once (engine slots / sampler batch)
+seed = 1234

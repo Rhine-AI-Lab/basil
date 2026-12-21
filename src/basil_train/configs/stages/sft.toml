@@ -1,0 +1,59 @@
+# Stage config, layered on src/basil_train/configs/duodit_1b_w2048.toml. Follows pretraining
+# directly: the EMA weights at the end of the pretraining LR decay.
+[stage]
+name = "sft"
+init_from = "${CKPT_ROOT}/pretrain/step-last"
+init_weights = "ema"           # required when init_from is set: "ema" or "raw"
+allow_new_params = true
+
+[optimizer]
+lr = 1.2e-4
+
+[lr_scheduler]
+warmup_steps = 48
+# Warmup, constant, then a linear decay to zero over the last 13.4% of steps.
+decay_ratio = 0.13401
+decay_type = "linear"
+min_lr_factor = 0.0
+
+[training]
+# About one pass over the SFT stage at 1,048,576 tokens/step.
+steps = 39_400
+seq_len = 16_384
+local_batch_size = 1          # keep per-rank tokens similar to 8k with batch 2
+
+[data]
+pack_lookahead = 16
+align_prompt_to_block = true   # off in pretraining
+# 10% of rows with reasoning are trained in no-think mode: the reasoning is
+# dropped and the empty think block becomes context (validation is unaffected).
+reasoning_drop_prob = 0.1
+# Never for reasoning-gym rows.
+reasoning_drop_by_source = { "reasoning-gym" = 0.0 }
+# The pre-tokenized SFT stage (duo.data.tokenized): the plan fixes the
+# documents (all <= 16,352 tokens), so no [[data.sources]].
+tokenized_stage = "${TOKENIZED_ROOT}/stages/sft"
+
+[validation]
+freq = 500                     # twice pretraining's interval (250)
+# Also log each SFT source's validation loss (val/source/<name>/loss and
+# .../loss_loop_{k}); false turns it off.
+per_source = true
+
+# Also validate on pretraining's held-out split, to watch for forgetting
+# (packed at this run's seq_len; logged as val/pretraining/total_loss and
+# val/pretraining/loss_loop_{k}; the loop counts follow validation.loops).
+[[validation.extra]]
+name = "pretraining"
+tokenized_stage = "${TOKENIZED_ROOT}/stages/pretrain"
+
+[checkpoint]
+folder = "${CKPT_ROOT}/sft"
+
+[parallelism]
+# As in pretraining: HSDP 2x4, loop blocks gathered.
+# Any layout works: replicate x shard = number of GPUs (-1 shard = the rest);
+# with less GPU memory, set fsdp_reshard_after_forward = "default".
+data_parallel_replicate_degree = 2
+data_parallel_shard_degree = 4
+fsdp_reshard_after_forward = "never"

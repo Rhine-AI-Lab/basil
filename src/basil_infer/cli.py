@@ -22,7 +22,7 @@ ALL_MODES = sorted(set(DECODE_PRESETS) | set(DAG_PRESETS) | {"ancestral", "res"}
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Basil-1B Fast Block-Diffusion Inference Suite")
-    ap.add_argument("--ckpt", default=str(DEFAULT_CKPT), help="Local checkpoint dir OR HuggingFace Hub repo ID (org/repo)")
+    ap.add_argument("--ckpt", default=str(DEFAULT_CKPT), help="Local checkpoint dir, HuggingFace Hub repo ID (org/repo) or a folder of one (org/repo/path/to/folder)")
     ap.add_argument("--revision", default=None, help="Optional HuggingFace Hub revision/branch")
     ap.add_argument("--mode", choices=ALL_MODES, default="gated_of", help="Decoding algorithm / preset")
     ap.add_argument("--precision", choices=["bf16", "fp8"], default="bf16", help="bf16 (any GPU) or fp8 (Hopper SM90+)")

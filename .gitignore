@@ -5,3 +5,7 @@ __pycache__/
 dist/
 build/
 checkpoints/
+outputs/
+logs/
+wandb/
+.pytest_cache/

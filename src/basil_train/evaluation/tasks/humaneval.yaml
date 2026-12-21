@@ -1,0 +1,25 @@
+# Our lm-eval task (loaded when eval.builtin_tasks = false). Prompt: the benchmark's
+# original problem text, zero-shot by default; scoring matched to SFT (see utils.py).
+# Source and revision: the ones the training data was decontaminated against.
+task: humaneval
+dataset_path: openai/openai_humaneval
+dataset_kwargs:
+  revision: 7dce6050a7d6d172f3cc5c32aa97f52fa1a2e544
+test_split: test
+output_type: generate_until
+doc_to_text: !function utils.humaneval_prompt
+doc_to_target: "{{canonical_solution}}"
+num_fewshot: 0
+unsafe_code: true
+generation_kwargs:
+  until: []
+process_results: !function utils.process_humaneval
+metric_list:
+  - metric: pass@1
+    aggregation: mean
+    higher_is_better: true
+  - metric: code_rate
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

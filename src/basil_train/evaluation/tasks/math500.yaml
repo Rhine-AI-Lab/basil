@@ -1,0 +1,24 @@
+# Our lm-eval task (loaded when eval.builtin_tasks = false). Prompt: the benchmark's
+# original problem text, zero-shot by default; scoring matched to SFT (see utils.py).
+# Source and revision: the ones the training data was decontaminated against.
+task: math500
+dataset_path: HuggingFaceH4/MATH-500
+dataset_kwargs:
+  revision: 6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be
+test_split: test
+output_type: generate_until
+doc_to_text: "{{problem}}"
+doc_to_target: "{{answer}}"
+num_fewshot: 0
+generation_kwargs:
+  until: []
+process_results: !function utils.process_math
+metric_list:
+  - metric: exact_match
+    aggregation: mean
+    higher_is_better: true
+  - metric: boxed_rate
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0

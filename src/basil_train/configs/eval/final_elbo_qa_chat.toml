@@ -1,0 +1,32 @@
+# Chat-format ELBO for the question-answering tasks of final_elbo_core.toml: user turn + empty think block + option + <|im_end|>, left-padded as SFT.
+# ARC-C, HellaSwag, WinoGrande, BoolQ: the final SFT checkpoint on multiple-choice (loglikelihood) benchmarks, each
+# option scored by a Monte-Carlo estimate of its DUO ELBO (duo.likelihood),
+# each task sharded over the GPUs. MMLU: src/basil_train/configs/eval/final_elbo_mmlu.toml.
+#   uv run python src/basil_train/scripts/eval_launch.py src/basil_train/configs/eval/final_elbo.toml [--dry-run]
+# lm-eval's built-in tasks (their prompts, zero-shot, no chat template): the
+# usual base-model setting, not SFT's format.
+
+[eval]
+name = "final_elbo_qa_chat_l4_s128"
+tasks = ["arc_challenge", "boolq"]   # question answering only: hellaswag and winogrande are sentence completions, scored raw (final_elbo_core.toml)
+num_fewshot = "default"            # lm-eval's own: zero-shot for all of these
+limit = 0
+limit_per_task = {}
+shards = 8                         # jobs per task (every 8th doc each), merged when all are done
+gpus = [0, 1, 2, 3, 4, 5, 6, 7]    # GPUs missing on the node are never picked
+output_dir = "outputs/evals"
+builtin_tasks = true               # lm-eval's tasks: ours are generation-only
+allow_code_execution = false
+
+[model]
+run = "outputs/sft_1b_w2048_sftv3_decay"
+checkpoint = "${CKPT_ROOT}/sft"
+step = "last"                      # 39400
+weights = "ema"
+
+[inference]
+loops = 4                          # loop count S for every forward
+elbo_samples = 128                 # ELBO samples per option
+elbo_batch_tokens = 131072         # tokens per forward (rows x row length)
+elbo_format = "chat"                # each option as a no-think SFT row (see evaluation.config)
+seed = 1234

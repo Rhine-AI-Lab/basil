@@ -1,0 +1,25 @@
+# Our lm-eval task (loaded when eval.builtin_tasks = false). Prompt: reasoning-gym's
+# countdown question as written, with its answer-format instructions, as SFT's
+# reasoning-gym rows give it; scoring as those rows were checked (see utils.py).
+# Data: src/basil_train/evaluation/tasks/data/countdown.jsonl, 500 questions
+# generated with reasoning-gym's countdown task (reasoning-gym 0.1.19, seed 20261026, the SFT
+# "easy" tier: 3-6 numbers in 1..100, target 100..500), none in the training questions.
+task: countdown
+custom_dataset: !function utils.countdown_dataset
+test_split: test
+output_type: generate_until
+doc_to_text: "{{question}}"
+doc_to_target: "{{target}}"
+num_fewshot: 0
+generation_kwargs:
+  until: []
+process_results: !function utils.process_countdown
+metric_list:
+  - metric: exact_match
+    aggregation: mean
+    higher_is_better: true
+  - metric: parsed_rate
+    aggregation: mean
+    higher_is_better: true
+metadata:
+  version: 1.0
