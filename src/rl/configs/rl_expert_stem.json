@@ -1,0 +1,23 @@
+{
+  "ckpt": "Rhine-AI/basil-1b",
+  "out_dir": "outputs/stage3c_stem_expert",
+  "steps": 40,
+  "prompts_per_step": 24,
+  "group_size": 8,
+  "oversample_factor": 2.5,
+  "max_new_tokens": 1024,
+  "think": true,
+  "lr": 1e-6,
+  "warmup_steps": 5,
+  "mu": 4,
+  "mc": 2,
+  "psi": 1.0,
+  "eps_low": 0.2,
+  "eps_high": 0.2,
+  "clip_len_ref": 200.0,
+  "beta": 0.167,
+  "kl_mode": "per_token",
+  "score_precision": "fp32",
+  "ema_decay": 0.92,
+  "save_every": 20
+}

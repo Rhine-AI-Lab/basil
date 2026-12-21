@@ -1,0 +1,17 @@
+{
+  "ckpt": "Rhine-AI/basil-1b",
+  "out_dir": "outputs/stage5_tsd",
+  "rounds": 1,
+  "steps_per_round": 50,
+  "rollouts_per_round": 64,
+  "think_frac": 0.75,
+  "max_new_tokens_think": 1024,
+  "max_new_tokens_nothink": 512,
+  "max_seq_len": 1536,
+  "grad_accum": 2,
+  "top_k": 8,
+  "jsd_beta": 0.5,
+  "beta_kl": 0.05,
+  "lr": 3e-6,
+  "ema_decay": 0.95
+}

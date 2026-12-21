@@ -184,6 +184,11 @@ src/basil_train/       # optional: the pretraining + SFT code (`uv sync --extra 
 ├── configs/           # Basil-1B's pretraining and SFT configs, plus a general fine-tuning config
 ├── preprocessing/     # tokenize your own data; rebuild our training mixture from its recipe
 └── scripts/           # train.sh, tokenize_data.py, reproduce_data.py, export_hf.py, sample.py, eval_*.py
+
+src/rl/                # optional: post-training (RLVR, dual-mode SFT, SVD merge, TSD) (`uv sync --extra rl`)
+├── configs/           # stage configs for GSM8K RL, dual-mode SFT, Math/Code/STEM RL, SVD merge, TSD
+├── scripts/           # prepare_data.py (rebuilds all RL/SFT/decay pools from Hugging Face)
+└── tests/             # unit tests for GDSD, rewards, LoRA/SVD merge, and DUO-ELBO
 ```
 
 ---
@@ -202,8 +207,11 @@ uv sync --extra train
   by default), export with `export_hf.py` and decode with `basil-infer`. Step by step:
   [FINETUNING.md](src/basil_train/FINETUNING.md).
 - **Reproduce Basil-1B's pretraining and SFT:** the stage configs we trained with, see
-  [src/basil_train/README.md](src/basil_train/README.md). The post-training stages behind the
-  released checkpoints (distillation, GDSD RL, TSVM merging, TSD) are not part of this release.
+  [src/basil_train/README.md](src/basil_train/README.md).
+- **Post-training (Clipped GDSD RLVR, dual-mode SFT, SVD polar merge, and TSD):** lives in
+  [`src/rl/`](src/rl/) (`uv sync --extra rl`). See [src/rl/README.md](src/rl/README.md) for the
+  five post-training stages and [src/rl/DATA.md](src/rl/DATA.md) for reproducing the post-training
+  and decay datasets from Hugging Face.
 
 ---
 
