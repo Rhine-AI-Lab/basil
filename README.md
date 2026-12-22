@@ -4,13 +4,14 @@
 
 <p align="center">
   <a href="https://basil.rhinelab.ai"><img alt="Blog" src="https://img.shields.io/badge/Blog-basil.rhinelab.ai-2F7D10"></a>
+  <a href="https://huggingface.co/collections/Rhine-AI/basil"><img alt="Hugging Face Collection" src="https://img.shields.io/badge/%F0%9F%A4%97%20Collection-Rhine--AI%2Fbasil-F1E6C8"></a>
   <a href="https://huggingface.co/Rhine-AI/basil-1b"><img alt="Rhine-AI/basil-1b on Hugging Face" src="https://img.shields.io/badge/%F0%9F%A4%97%20Weights-basil--1b-F1E6C8"></a>
   <a href="https://huggingface.co/Rhine-AI/basil-1b-tsd"><img alt="Rhine-AI/basil-1b-tsd on Hugging Face" src="https://img.shields.io/badge/%F0%9F%A4%97%20Weights-basil--1b--tsd-F1E6C8"></a>
 </p>
 
 # Basil-1B
 
-Fast, self-contained Triton + CUDA-Graph inference suite for **Basil-1B** — a 1B-parameter looped uniform-state block-diffusion language model (`block_size=32`, 14 physical DiT layers with 4× recurrent looping over layers 2–6, loophole self-conditioning) trained in **`~1.9 × 10²¹` FLOPs**.
+Complete codebase for **Basil-1B** — fast inference (`src/basil_infer`), pretraining and SFT (`src/basil_train`), and post-training / RL / merging / TSD (`src/rl`) — for a 1B-parameter looped uniform-state block-diffusion language model (`block_size=32`, 14 physical DiT layers with 4× recurrent looping over layers 2–6, loophole self-conditioning) trained from scratch in **`~1.9 × 10²¹` FLOPs**.
 
 **Basil-1B** is a one-billion-parameter diffusion language model for mathematics and code, trained from scratch by [Rhine AI Lab](https://rhinelab.ai) at the University of Basel.
 
@@ -19,11 +20,15 @@ Fast, self-contained Triton + CUDA-Graph inference suite for **Basil-1B** — a 
 - **Fast:** `1,185 tok/s` on one H200 at `49.71%` average accuracy across GSM8K, MATH-500, MBPP and HumanEval; up to `1,459 tok/s` with Basil-1B-TSD.
 - **Level with Gemma-3-1B and LLaDA-8B** on the same four tasks, after training on at least 22× fewer tokens.
 - **Post-trained with our own methods:** RL with [GDSD](https://arxiv.org/abs/2605.29398), and [Temporal Self-Distillation (TSD)](https://arxiv.org/abs/2609.15177) for Basil-1B-TSD.
+- **Modular install:** default `uv sync` installs only the lightweight inference engine (`PyTorch` + `Triton` + `safetensors` + `tokenizers` + `huggingface-hub`); pretraining/SFT (`uv sync --extra train`) and RL/post-training (`uv sync --extra rl`) are optional extras.
 
-- **Checkpoints (HuggingFace, auto-downloaded on first run):**
-  - **[`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b)** — Base Post-Trained **Basil-1B**: recommended default (**`49.71%` @ `1,185 tok/s`**, lossless **`49.97%` @ `749 tok/s`**)
-  - **[`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)** — **Basil-1B-TSD** (Temporal Self-Distillation): peak BF16 `prefix_eb` accuracy (**`50.93%` @ `903 tok/s`**) & peak FP8 speed (**`1,318–1,459 tok/s`**)
-- **Zero training-framework dependencies for inference:** pure `PyTorch` + `Triton` + `safetensors` + `tokenizers` + `huggingface-hub` (no TorchTitan, no FlashAttention-3, no custom C++ builds); the training code is an optional extra (`uv sync --extra train`)
+### Three Packages in This Repository
+
+| Package | Install | What It Covers | Docs |
+| :--- | :--- | :--- | :--- |
+| **[`src/basil_infer/`](src/basil_infer/)** | `uv sync` | Triton + CUDA-Graph inference engine (`bf16` & `fp8`), stepwise / lossless SSD / Prefix-EB / Gated-OF / Self-OF / Order-DAG samplers, continuous batching (`bs=1..64`), and `basil-infer` CLI. | Quickstart below |
+| **[`src/basil_train/`](src/basil_train/)** | `uv sync --extra train` | TorchTitan-based pretraining and SFT trainer (FSDP2/HSDP, EMA, DCP checkpoints), `lm-eval-harness` evaluation, and pretraining/SFT data reproduction from `Rhine-AI/basil-1b-data`. | [README](src/basil_train/README.md) · [FINETUNING](src/basil_train/FINETUNING.md) · [DATA](src/basil_train/DATA.md) |
+| **[`src/rl/`](src/rl/)** | `uv sync --extra rl` | Standalone 5-stage post-training suite: GSM8K warm-up RL, dual-mode SFT + 0.75× soup, Math/Code/STEM Clipped GDSD RLVR experts, SVD polar merge (`basil-1b`), Temporal Self-Distillation (`basil-1b-tsd`), and HF data builder. | [README](src/rl/README.md) · [DATA](src/rl/DATA.md) |
 
 ---
 
@@ -54,12 +59,19 @@ Basil's own operating points, from the two checkpoints:
 
 ---
 
-## Checkpoints: `basil-1b` vs. `basil-1b-tsd`
+## Hugging Face Collection & Checkpoints
 
-| Checkpoint | What It Is | When to Use It |
-| :--- | :--- | :--- |
-| **[`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b)** *(Base Basil-1B)* | Standard post-trained Basil-1B built via orthogonal **Task-Singular-Vector Merging (TSVM)** of parallel Clipped-GDSD RL experts (Math, Code, STEM) on top of Stage-3 distillation. | **Default general-purpose checkpoint.** Highest lossless FP8 accuracy (`49.97% @ 749 tok/s`) and strongest balanced FP8 Gated-OF operating point (`49.71% @ 1,185 tok/s`). |
-| **[`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)** *(Basil-1B-TSD)* | Trained on top of `Rhine-AI/basil-1b` using **Block-Wise Temporal Self-Distillation (TSD)** — distilling each block's commit-time top-$K$ teacher distribution to earlier denoising steps (top-$K$ $\text{JSD}_{0.5}$ + paired-seed frozen reverse-KL anchor on verified Math/Code/STEM rollouts). | **Speed-optimized / BF16 peak-accuracy checkpoint.** Sharpens early-step confidence to boost parallel acceptance by `+11–17%`, reaching **`1,318–1,459 tok/s`** in FP8 (`gated_of` / `self_of`, ~1 pp accuracy trade-off vs. `basil-1b`) and **`50.93% @ 903 tok/s`** in BF16 (`prefix_eb`). |
+All released models, intermediate checkpoints, and data recipes are grouped in the **[`Rhine-AI/basil` Hugging Face Collection](https://huggingface.co/collections/Rhine-AI/basil)**:
+
+| Artifact | Type | What It Is | When to Use It |
+| :--- | :---: | :--- | :--- |
+| **[`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b)** | Model | Final post-trained **Basil-1B** built via SVD polar merging of three Clipped-GDSD RL experts (Math, Code, STEM) on top of dual-mode SFT. | **Default checkpoint.** Strongest lossless FP8 accuracy (`49.97% @ 749 tok/s`) and balanced FP8 Gated-OF point (`49.71% @ 1,185 tok/s`). |
+| **[`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)** | Model | **Basil-1B-TSD** trained from `basil-1b` via block-wise Temporal Self-Distillation (distilling commit-time top-$K$ distributions to earlier denoising steps). | **Peak speed / BF16 accuracy.** Reaches `1,318–1,459 tok/s` in FP8 (`gated_of` / `self_of`) and `50.93% @ 903 tok/s` in BF16 (`prefix_eb`). |
+| **[`Rhine-AI/basil-1b-checkpoints`](https://huggingface.co/Rhine-AI/basil-1b-checkpoints)** | Models (19 steps) | Intermediate **pretraining** (`step-4860` → `step-41700`, 5.1B–43.7B tokens, decay from `step-33940`) and **SFT** (`step-4880` → `step-39400`, 5.1B–41.3B tokens, decay from `step-34120`) EMA `bf16` checkpoints, plus full `training-state/` at the four stage boundaries (`pretrain/step-33940`, `pretrain/step-41700`, `sft/step-34120`, `sft/step-39400`). | Inspect training trajectories, resume pretraining/SFT exactly, or start custom fine-tuning / RL from an earlier stage. Load any step directly via `org/repo/path/to/folder` (e.g. `Rhine-AI/basil-1b-checkpoints/sft/step-39400`). |
+| **[`Rhine-AI/basil-1b-data`](https://huggingface.co/datasets/Rhine-AI/basil-1b-data)** | Dataset | Reproducible pretraining and SFT data-mixture recipe and verification hashes (restricted upstream sources are referenced only and rebuilt with your own HF login). | Rebuilding the pretraining and SFT corpora with `src/basil_train` ([DATA.md](src/basil_train/DATA.md)). |
+| **[`Rhine-AI/basil-1b-post-training-traces`](https://huggingface.co/datasets/Rhine-AI/basil-1b-post-training-traces)** | Dataset | Prompt-stripped, verbatim-span-masked (`<<PROMPT:start:end>>`) synthetic & on-policy self-distilled traces for decay and Stage-2 dual-mode SFT (zero upstream prompt text redistributed). | Rebuilding decay and post-training JSONL pools with `src/rl/scripts/prepare_data.py` ([DATA.md](src/rl/DATA.md); pass `--commercial-only` to drop `CC BY-NC` upstream references). |
+
+> **Note on intermediate checkpoints:** Pretraining checkpoints (`pretrain/step-*`) are base models without chat formatting, and `sft/step-39400` is the pre-RL `Basil-Long` SFT checkpoint (before short-solution decay, RL, merging, and TSD). Any step folder loads directly in both `basil-infer --ckpt` and `src/basil_train`'s `init_from`.
 
 ---
 
@@ -193,25 +205,23 @@ src/rl/                # optional: post-training (RLVR, dual-mode SFT, SVD merge
 
 ---
 
-## Training and Fine-Tuning
+## Training, Fine-Tuning, and Post-Training (RL / TSD)
 
-The code that pretrained and fine-tuned Basil-1B lives in [`src/basil_train/`](src/basil_train/).
-Its dependencies are an optional extra, so the inference install above stays as it is:
+The training and post-training stacks are optional extras so the default inference install (`uv sync`) stays minimal:
 
+### 1. Pretraining & SFT (`src/basil_train`)
 ```bash
 uv sync --extra train
 ```
+- **Fine-tune a released or intermediate checkpoint on your data:** tokenize JSONL/parquet files with `tokenize_data.py`, train with `configs/stages/finetune.toml` (accepts any Hub checkpoint or folder such as `Rhine-AI/basil-1b` or `Rhine-AI/basil-1b-checkpoints/pretrain/step-41700`), export with `export_hf.py`, and decode with `basil-infer`. See [src/basil_train/FINETUNING.md](src/basil_train/FINETUNING.md).
+- **Reproduce Basil-1B's pretraining and SFT:** stage configs, training scripts, and exact data reconstruction from [`Rhine-AI/basil-1b-data`](https://huggingface.co/datasets/Rhine-AI/basil-1b-data) are documented in [src/basil_train/README.md](src/basil_train/README.md) and [src/basil_train/DATA.md](src/basil_train/DATA.md).
 
-- **Fine-tune a released checkpoint on your data:** tokenize jsonl / parquet files with
-  `tokenize_data.py`, train with `configs/stages/finetune.toml` (starts from `Rhine-AI/basil-1b`
-  by default), export with `export_hf.py` and decode with `basil-infer`. Step by step:
-  [FINETUNING.md](src/basil_train/FINETUNING.md).
-- **Reproduce Basil-1B's pretraining and SFT:** the stage configs we trained with, see
-  [src/basil_train/README.md](src/basil_train/README.md).
-- **Post-training (Clipped GDSD RLVR, dual-mode SFT, SVD polar merge, and TSD):** lives in
-  [`src/rl/`](src/rl/) (`uv sync --extra rl`). See [src/rl/README.md](src/rl/README.md) for the
-  five post-training stages and [src/rl/DATA.md](src/rl/DATA.md) for reproducing the post-training
-  and decay datasets from Hugging Face.
+### 2. Post-Training, RL, Merging & TSD (`src/rl`)
+```bash
+uv sync --extra rl
+```
+- **Five post-training stages (`src/rl/configs/`):** Stage 1 GSM8K warm-up RL (`basil-rl-train`), Stage 2 dual-mode SFT + 0.75× soup (`basil-sft`), Stage 3 Math/Code/STEM Clipped GDSD RLVR experts (`basil-rl-train`), Stage 4 SVD polar merge (`basil-merge` → `Basil-1B`), and Stage 5 block-wise temporal self-distillation (`basil-tsd` → `Basil-1B-TSD`). See [src/rl/README.md](src/rl/README.md).
+- **Post-training & decay data reproduction:** `src/rl/scripts/prepare_data.py` rebuilds all RL, SFT, TSD, and decay pools directly from public Hugging Face repos plus [`Rhine-AI/basil-1b-post-training-traces`](https://huggingface.co/datasets/Rhine-AI/basil-1b-post-training-traces) (with automatic benchmark decontamination and `--commercial-only` filtering). See [src/rl/DATA.md](src/rl/DATA.md).
 
 ---
 
