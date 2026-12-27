@@ -1,0 +1,47 @@
+cff-version: 1.2.0
+title: "Basil 1B: Building a Reasoning Diffusion Language Model with Resource-Efficient Training"
+message: "If you use Basil-1B or this repository, please cite the technical report."
+type: software
+authors:
+  - given-names: Andrea
+    family-names: Miele
+    affiliation: "University of Basel"
+  - given-names: Riccardo
+    family-names: Tripodi
+    affiliation: "University of Basel"
+  - given-names: Robin
+    family-names: Faro
+    affiliation: "University of Basel"
+  - given-names: Kimon
+    family-names: Protopapas
+    affiliation: "University of Basel"
+  - given-names: Aurelien
+    family-names: Lucchi
+    affiliation: "University of Basel"
+  - given-names: Ilija
+    family-names: Bogunovic
+    affiliation: "University of Basel"
+repository-code: "https://github.com/Rhine-AI-Lab/basil"
+url: "https://basil.rhinelab.ai"
+license: Apache-2.0
+preferred-citation:
+  type: article
+  title: "Basil 1B: Building a Reasoning Diffusion Language Model with Resource-Efficient Training"
+  authors:
+    - given-names: Andrea
+      family-names: Miele
+    - given-names: Riccardo
+      family-names: Tripodi
+    - given-names: Robin
+      family-names: Faro
+    - given-names: Kimon
+      family-names: Protopapas
+    - given-names: Aurelien
+      family-names: Lucchi
+    - given-names: Ilija
+      family-names: Bogunovic
+  year: 2026
+  identifiers:
+    - type: other
+      value: "arXiv:2612.37545"
+  url: "https://arxiv.org/abs/2612.37545"

@@ -6,8 +6,8 @@ reused up to 4 times), loopholing (self-conditioning on the previous pass's late
 and Muon + AdamW, on a trainer built on TorchTitan (FSDP2 / HSDP / DDP, `torch.compile`,
 optional FP8).
 
-It covers **pretraining and SFT**. The later stages behind the released checkpoints
-(distillation, GDSD RL, TSVM merging, TSD) are not part of this release, so this code
+It covers **pretraining and SFT** (see the [technical report](https://arxiv.org/abs/2612.37545)). The later stages behind the released checkpoints
+(distillation, GDSD RL, TSVM merging, TSD) are in [`src/rl/`](../rl/), so this package alone
 reproduces Basil-1B up to its SFT checkpoint, not `Rhine-AI/basil-1b` itself.
 
 To fine-tune a released checkpoint on your own data, see **[FINETUNING.md](FINETUNING.md)**.

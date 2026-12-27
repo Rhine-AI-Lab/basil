@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://basil.rhinelab.ai"><img alt="Blog" src="https://img.shields.io/badge/Blog-basil.rhinelab.ai-2F7D10"></a>
+  <a href="https://arxiv.org/abs/2612.37545"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.37545-B31B1B"></a>
   <a href="https://huggingface.co/collections/Rhine-AI/basil"><img alt="Hugging Face Collection" src="https://img.shields.io/badge/%F0%9F%A4%97%20Collection-Rhine--AI%2Fbasil-F1E6C8"></a>
   <a href="https://huggingface.co/Rhine-AI/basil-1b"><img alt="Rhine-AI/basil-1b on Hugging Face" src="https://img.shields.io/badge/%F0%9F%A4%97%20Weights-basil--1b-F1E6C8"></a>
   <a href="https://huggingface.co/Rhine-AI/basil-1b-tsd"><img alt="Rhine-AI/basil-1b-tsd on Hugging Face" src="https://img.shields.io/badge/%F0%9F%A4%97%20Weights-basil--1b--tsd-F1E6C8"></a>
@@ -235,11 +236,14 @@ uv sync --extra rl
 ## Citation
 
 ```bibtex
-@misc{basil2026,
-  title  = {Basil 1B: Building a Reasoning Diffusion Language Model with Resource-Efficient Training},
-  author = {[Authors]},
-  year   = {2026},
-  url    = {[LINK]}
+@misc{miele2026basil1bbuildingreasoning,
+      title={Basil 1B: Building a Reasoning Diffusion Language Model with Resource-Efficient Training},
+      author={Andrea Miele and Riccardo Tripodi and Robin Faro and Kimon Protopapas and Aurelien Lucchi and Ilija Bogunovic},
+      year={2026},
+      eprint={2612.37545},
+      archivePrefix={arXiv},
+      primaryClass={cs.LG},
+      url={https://arxiv.org/abs/2612.37545},
 }
 ```
 
