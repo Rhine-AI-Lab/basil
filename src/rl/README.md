@@ -5,6 +5,7 @@ Standalone post-training code for **[Basil-1B](https://huggingface.co/Rhine-AI/b
 This package has no dependency on `basil-training`: it includes the looped DiT backbone, block-diffusion attention masks (FlexAttention + SDPA fallback), Triton DUO-ELBO kernel (with PyTorch fallback), continuous-batched CUDA-graphed rollout engine, and the five post-training stages below, reading and writing standard Hugging Face `safetensors` checkpoints.
 
 **Related releases:**
+- **Technical report:** [arXiv:2612.37545](https://arxiv.org/abs/2612.37545)
 - **Inference engine:** [`Rhine-AI-Lab/basil`](https://github.com/Rhine-AI-Lab/basil)
 - **Checkpoints:** [`Rhine-AI/basil-1b`](https://huggingface.co/Rhine-AI/basil-1b) · [`Rhine-AI/basil-1b-tsd`](https://huggingface.co/Rhine-AI/basil-1b-tsd)
 
