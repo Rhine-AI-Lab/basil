@@ -10,6 +10,8 @@ Systems optimizations:
 """
 from __future__ import annotations
 
+import hashlib
+
 import torch
 import torch.nn as nn
 import triton
@@ -18,9 +20,61 @@ import triton.language as tl
 from .model import BasilInference
 
 
-def fresh_noise(inf: BasilInference, shape: tuple[int, ...]) -> torch.Tensor:
-    """Uniform random token draws for an uninitialized 32-token diffusion block."""
+def derive_block_seed(seed: int, prompt_ids: list[int] | tuple[int, ...], block_idx: int) -> int:
+    """Deterministic 63-bit seed from (seed, prompt_ids, block_idx), independent of batch/shard order."""
+    h = hashlib.blake2b(digest_size=8)
+    h.update(int(seed).to_bytes(8, "little", signed=True))
+    h.update(int(block_idx).to_bytes(8, "little", signed=True))
+    for tid in prompt_ids:
+        h.update(int(tid).to_bytes(4, "little", signed=False))
+    return int.from_bytes(h.digest(), "little") & ((1 << 63) - 1)
+
+
+def fresh_noise(
+    inf: BasilInference,
+    shape: tuple[int, ...],
+    *,
+    seed: int | None = None,
+    prompt_ids: list[int] | tuple[int, ...] | None = None,
+    block_idx: int | None = None,
+) -> torch.Tensor:
+    """Uniform random token draws for an uninitialized 32-token diffusion block.
+
+    When `seed` and `prompt_ids` are provided, draws from a private generator
+    seeded deterministically by `(seed, prompt_ids, block_idx)` so initial block
+    noise is independent of batch composition and GPU sharding.
+    """
+    if seed is not None and prompt_ids is not None:
+        b_seed = derive_block_seed(seed, prompt_ids, 0 if block_idx is None else block_idx)
+        gen = torch.Generator(device=inf.device)
+        gen.manual_seed(b_seed)
+        return torch.randint(0, inf.vocab_size, shape, device=inf.device, generator=gen)
     return torch.randint(0, inf.vocab_size, shape, device=inf.device)
+
+
+def build_kv_slot_schedule(
+    schedule: list[tuple[int, int | None]],
+    n_layers: int,
+    n_loops: int,
+    kv_last_loop: bool,
+) -> tuple[int, list[tuple[int, bool]]]:
+    """Map each schedule step `(layer_idx, iteration)` to `(kv_cache_slot, write_on_commit)`.
+
+    - `kv_last_loop=False`: full per-visit cache (`n_kv_slots = len(schedule) = 29`);
+      every schedule step reads and writes its own dedicated slot.
+    - `kv_last_loop=True`: last-loop-only cache (`n_kv_slots = n_layers = 14`);
+      every core iteration attends to slot `layer_idx` (holding the last core iteration's K/V
+      for earlier committed blocks) plus its own `k_cur, v_cur` inside the current block,
+      and only prelude/coda (`iteration is None`) and the last core loop
+      (`iteration == n_loops - 1`) write to the cache on commit/prefill.
+    """
+    if not kv_last_loop:
+        return len(schedule), [(step, True) for step in range(len(schedule))]
+    mapping = [
+        (int(layer_idx), (iteration is None) or (iteration == n_loops - 1))
+        for layer_idx, iteration in schedule
+    ]
+    return int(n_layers), mapping
 
 
 # ============================================================================
@@ -44,7 +98,7 @@ def _top1_ent_stage1_kernel(
     sp = tl.program_id(1)
     start_v = sp * CHUNK_V
     end_v = tl.minimum(start_v + CHUNK_V, V)
-    row_base = logits_ptr + row * stride_row
+    row_base = logits_ptr + row.to(tl.int64) * stride_row
 
     m_i = -1e30
     l_i = 0.0
@@ -525,6 +579,7 @@ class SigmaFastBlockEngine:
         buckets: tuple[int, ...] = (1, 4, 8, 12),
         precision: str = "bf16",
         use_compile: bool = True,
+        kv_last_loop: bool = False,
     ):
         if precision not in ("bf16", "fp8", "fp8_static"):
             raise ValueError(f"Unsupported precision={precision!r}; choose 'bf16' or 'fp8'")
@@ -535,6 +590,7 @@ class SigmaFastBlockEngine:
         self.max_seq = int(max_seq)
         self.buckets = tuple(sorted(buckets))
         self.precision = "fp8_static" if precision == "fp8" else precision
+        self.kv_last_loop = bool(kv_last_loop)
 
         if not any(isinstance(m, StaticFP8Linear) for m in self.bb.modules()):
             inf.model.to(torch.bfloat16)
@@ -548,8 +604,12 @@ class SigmaFastBlockEngine:
                 raise RuntimeError(f"FP8 requires Hopper/Blackwell SM90+ GPU, got SM{cap[0]}{cap[1]}; use precision='bf16'.")
             self.n_fp8_layers = calibrate_and_apply_static_fp8(inf, include_lm_head=False)
 
-        schedule, _ = self.bb._schedule(None)
+        schedule, n_loops = self.bb._schedule(None)
         self.n_steps = len(schedule)
+        self.n_layers = len(self.bb.layers)
+        self.n_kv_slots, self._kv_slot_map = build_kv_slot_schedule(
+            schedule, self.n_layers, n_loops, self.kv_last_loop
+        )
         first_layer = next(iter(self.bb.layers.values()))
         self.n_heads = first_layer.n_heads
         self.hidden_size = self.bb.hidden_size
@@ -559,11 +619,11 @@ class SigmaFastBlockEngine:
         self.cache_len = 0
 
         self.k_cache = torch.zeros(
-            (self.n_steps, self.n_heads, self.max_seq, self.head_dim),
+            (self.n_kv_slots, self.n_heads, self.max_seq, self.head_dim),
             dtype=torch.bfloat16, device=self.device,
         )
         self.v_cache = torch.zeros(
-            (self.n_steps, self.n_heads, self.max_seq, self.head_dim),
+            (self.n_kv_slots, self.n_heads, self.max_seq, self.head_dim),
             dtype=torch.bfloat16, device=self.device,
         )
         self.kv_len_gpu = torch.zeros((1,), dtype=torch.int32, device=self.device)
@@ -573,18 +633,18 @@ class SigmaFastBlockEngine:
         self.top1_ws = _Top1EntropyWorkspace(max_b * self.B_sz, self.vocab_size, self.device, split_v=8)
 
         self._kv_stores_read = [
-            (lambda q, k, v, s=step: triton_splitk_attn(
+            (lambda q, k, v, s=slot: triton_splitk_attn(
                 q, k, v, self.k_cache[s], self.v_cache[s], self.kv_len_gpu,
                 self.part_o, self.part_m, self.part_l, False,
             ))
-            for step in range(self.n_steps)
+            for slot, _ in self._kv_slot_map
         ]
         self._kv_stores_write = [
-            (lambda q, k, v, s=step: triton_splitk_attn(
+            (lambda q, k, v, s=slot, w=can_write: triton_splitk_attn(
                 q, k, v, self.k_cache[s], self.v_cache[s], self.kv_len_gpu,
-                self.part_o, self.part_m, self.part_l, True,
+                self.part_o, self.part_m, self.part_l, w,
             ))
-            for step in range(self.n_steps)
+            for slot, can_write in self._kv_slot_map
         ]
 
         self._use_compile = use_compile
@@ -592,22 +652,32 @@ class SigmaFastBlockEngine:
         self.extend_graph = self._capture_extend32()
         self.graphs: dict[int, dict] = {b: self._capture_bucket(b) for b in self.buckets}
 
+    @property
+    def kv_cache_nbytes(self) -> int:
+        return int(self.k_cache.nbytes + self.v_cache.nbytes)
+
     def reset_cache(self) -> None:
         self.cache_len = 0
         self.kv_len_gpu.zero_()
 
-    def _extend_step_raw(self, xt, pos, sig):
+    def _extend_step_raw(self, xt, pos, sig, z0):
         h = self.bb.tok_embeddings(xt)
         c = self.bb.conditioning(sig).squeeze(1)
-        return self.bb(h, pos, c, None, cond_index=None, kv_stores=self._kv_stores_write, return_latent=False)
+        return self.bb(
+            h, pos, c, None, cond_index=None, kv_stores=self._kv_stores_write,
+            return_latent=False, loop_noise=z0,
+        )
 
     def _make_denoise_fn(self):
-        def _fn(xt, pos, sig, lat, lat_flag):
+        def _fn(xt, pos, sig, lat, lat_flag, z0):
             h = self.bb.tok_embeddings(xt)
             if self.inf.loophole:
                 h = h + lat_flag * self.bb.loophole_norm(lat).to(h.dtype)
             c = self.bb.conditioning(sig).squeeze(1)
-            out, lat_out = self.bb(h, pos, c, None, cond_index=None, kv_stores=self._kv_stores_read, return_latent=True)
+            out, lat_out = self.bb(
+                h, pos, c, None, cond_index=None, kv_stores=self._kv_stores_read,
+                return_latent=True, loop_noise=z0,
+            )
             logits = self.inf.logits(out)
             drawn, scores, ent = self.top1_ws.run(logits)
             return drawn, scores, ent, lat_out
@@ -618,22 +688,23 @@ class SigmaFastBlockEngine:
         s_xt = torch.zeros((1, self.B_sz), dtype=torch.long, device=self.device)
         s_pos = torch.arange(self.B_sz, dtype=torch.long, device=self.device).unsqueeze(0)
         s_sig = torch.zeros((1, 1), dtype=torch.bfloat16, device=self.device)
+        s_z0 = torch.zeros((1, self.B_sz, self.hidden_size), dtype=torch.bfloat16, device=self.device)
         self.kv_len_gpu.fill_(64)
         with torch.no_grad():
             for _ in range(3):
-                self._extend_fn(s_xt, s_pos, s_sig)
+                self._extend_fn(s_xt, s_pos, s_sig, s_z0)
         torch.cuda.synchronize()
         stream = torch.cuda.Stream(device=self.device)
         stream.wait_stream(torch.cuda.current_stream(self.device))
         with torch.cuda.stream(stream), torch.no_grad():
             for _ in range(2):
-                self._extend_fn(s_xt, s_pos, s_sig)
+                self._extend_fn(s_xt, s_pos, s_sig, s_z0)
         torch.cuda.current_stream(self.device).wait_stream(stream)
         g = torch.cuda.CUDAGraph()
         with torch.cuda.graph(g), torch.no_grad():
-            o_ext = self._extend_fn(s_xt, s_pos, s_sig)
+            o_ext = self._extend_fn(s_xt, s_pos, s_sig, s_z0)
         self.kv_len_gpu.zero_()
-        return {"graph": g, "xt": s_xt, "pos": s_pos, "sig": s_sig, "out": o_ext}
+        return {"graph": g, "xt": s_xt, "pos": s_pos, "sig": s_sig, "z0": s_z0, "out": o_ext}
 
     def _capture_bucket(self, B_pad: int) -> dict:
         s_xt = torch.zeros((B_pad, self.B_sz), dtype=torch.long, device=self.device)
@@ -641,32 +712,49 @@ class SigmaFastBlockEngine:
         s_sig = torch.ones((B_pad, 1), dtype=torch.bfloat16, device=self.device)
         s_lat = torch.zeros((B_pad, self.B_sz, self.hidden_size), dtype=torch.bfloat16, device=self.device)
         s_lf = torch.zeros((1, 1, 1), dtype=torch.bfloat16, device=self.device)
+        s_z0 = torch.zeros((B_pad, self.B_sz, self.hidden_size), dtype=torch.bfloat16, device=self.device)
         self.kv_len_gpu.fill_(64)
 
         denoise_fn = self._make_denoise_fn()
         with torch.no_grad():
             for _ in range(3):
-                denoise_fn(s_xt, s_pos, s_sig, s_lat, s_lf)
+                denoise_fn(s_xt, s_pos, s_sig, s_lat, s_lf, s_z0)
         torch.cuda.synchronize()
         stream = torch.cuda.Stream(device=self.device)
         stream.wait_stream(torch.cuda.current_stream(self.device))
         with torch.cuda.stream(stream), torch.no_grad():
             for _ in range(2):
-                denoise_fn(s_xt, s_pos, s_sig, s_lat, s_lf)
+                denoise_fn(s_xt, s_pos, s_sig, s_lat, s_lf, s_z0)
         torch.cuda.current_stream(self.device).wait_stream(stream)
 
         g = torch.cuda.CUDAGraph()
         with torch.cuda.graph(g), torch.no_grad():
-            o_drawn, o_scores, o_ent, o_lat = denoise_fn(s_xt, s_pos, s_sig, s_lat, s_lf)
+            o_drawn, o_scores, o_ent, o_lat = denoise_fn(s_xt, s_pos, s_sig, s_lat, s_lf, s_z0)
         self.kv_len_gpu.zero_()
         return {
             "graph": g, "fn": denoise_fn,
-            "xt": s_xt, "pos": s_pos, "sig": s_sig, "lat": s_lat, "lf": s_lf,
+            "xt": s_xt, "pos": s_pos, "sig": s_sig, "lat": s_lat, "lf": s_lf, "z0": s_z0,
             "drawn": o_drawn, "scores": o_scores, "ent": o_ent, "lat_out": o_lat,
         }
 
+    def _fill_loop_noise(self, buf: torch.Tensor, noise_seed: int | None) -> None:
+        std = self.hidden_size ** -0.5
+        if noise_seed is not None:
+            gen = torch.Generator(device=self.device)
+            gen.manual_seed(noise_seed)
+            buf.normal_(0.0, std, generator=gen)
+        else:
+            buf.normal_(0.0, std)
+
     @torch.no_grad()
-    def extend_cache(self, x0: torch.Tensor, target_len: int) -> int:
+    def extend_cache(
+        self,
+        x0: torch.Tensor,
+        target_len: int,
+        *,
+        seed: int | None = None,
+        prompt_ids: list[int] | tuple[int, ...] | None = None,
+    ) -> int:
         lo = self.cache_len
         if target_len <= lo:
             return 0
@@ -677,6 +765,8 @@ class SigmaFastBlockEngine:
             eg["xt"].copy_(x0[:, pos_cur : pos_cur + self.B_sz])
             eg["pos"].copy_(torch.arange(pos_cur, pos_cur + self.B_sz, device=self.device).unsqueeze(0))
             self.kv_len_gpu.fill_(pos_cur)
+            ns = derive_block_seed(seed, prompt_ids, (pos_cur // self.B_sz) ^ 0x3C3C3C3C) if (seed is not None and prompt_ids is not None) else None
+            self._fill_loop_noise(eg["z0"], ns)
             eg["graph"].replay()
             pos_cur += self.B_sz
             n_fwd += 1
@@ -691,6 +781,8 @@ class SigmaFastBlockEngine:
         block_index: int,
         alpha_batch: torch.Tensor,
         latent_1: torch.Tensor | None,
+        *,
+        noise_seed: int | None = None,
     ):
         B_tree = xt_batch.shape[0]
         B_pad = next(b for b in self.buckets if b >= B_tree)
@@ -710,6 +802,34 @@ class SigmaFastBlockEngine:
             g["lf"].fill_(1.0)
         else:
             g["lf"].zero_()
+        self._fill_loop_noise(g["z0"], noise_seed)
 
         g["graph"].replay()
         return g["drawn"][:B_tree], g["scores"][:B_tree], g["ent"][:B_tree], g["lat_out"][:B_tree]
+
+    @torch.no_grad()
+    def forward_block_logits(
+        self,
+        xt_batch: torch.Tensor,
+        block_index: int,
+        alpha_batch: torch.Tensor,
+        latent_1: torch.Tensor | None,
+        *,
+        noise_seed: int | None = None,
+    ) -> torch.Tensor:
+        """Return raw `(B, block_size, vocab_size)` logits using the engine's exact KV cache & attention path."""
+        B_tree = xt_batch.shape[0]
+        lo = block_index * self.B_sz
+        pos = torch.arange(lo, lo + self.B_sz, device=self.device).unsqueeze(0).expand(B_tree, -1).contiguous()
+        sig = (-torch.log(alpha_batch.clamp(min=1e-12))).reshape(B_tree, 1).to(torch.bfloat16)
+        z0 = torch.empty((B_tree, self.B_sz, self.hidden_size), dtype=torch.bfloat16, device=self.device)
+        self._fill_loop_noise(z0, noise_seed)
+        h = self.bb.tok_embeddings(xt_batch)
+        if latent_1 is not None and self.inf.loophole:
+            h = h + self.bb.loophole_norm(latent_1.to(h.dtype)).to(h.dtype)
+        c = self.bb.conditioning(sig).squeeze(1)
+        out = self.bb(
+            h, pos, c, None, cond_index=None, kv_stores=self._kv_stores_read,
+            return_latent=False, loop_noise=z0,
+        )
+        return self.inf.logits(out)

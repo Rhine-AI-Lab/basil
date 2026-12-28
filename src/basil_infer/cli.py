@@ -37,6 +37,7 @@ def main() -> None:
     ap.add_argument("--min-shift", type=int, default=8, help="Minimum rolling prefix shift (res mode)")
     ap.add_argument("--no-think", action="store_true", help="Use direct no-think mode")
     ap.add_argument("--no-compile", action="store_true", help="Disable torch.compile inside CUDA graphs")
+    ap.add_argument("--kv-last-loop", action="store_true", help="Cache only the last core loop's K/V per physical layer (14 vs 29 slots)")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--prompt", default="", help="Prompt text (if omitted, runs built-in demo prompts)")
     args = ap.parse_args()
@@ -54,8 +55,9 @@ def main() -> None:
 
     if args.batch_size > 1:
         eng = ContinuousBatchedBasilEngine(
-            inf, bs=args.batch_size, max_seq=min(args.max_seq, 2048),
+            inf, bs=args.batch_size, max_seq=args.max_seq,
             precision=args.precision, use_compile=not args.no_compile,
+            kv_last_loop=args.kv_last_loop,
         )
         print(f"[basil-infer] Batched engine ready (bs={args.batch_size}, {args.precision}, {args.batched_mode}) in {time.time() - t0:.1f}s", flush=True)
         queue = [prompts[i % len(prompts)] for i in range(max(len(prompts), args.batch_size * 2))]
@@ -93,6 +95,7 @@ def main() -> None:
         engine = TreeSigmaFastBlockEngine(
             inf, max_seq=args.max_seq, buckets=(1, 4, 8, 12),
             precision=args.precision, use_compile=not args.no_compile,
+            kv_last_loop=args.kv_last_loop,
         )
         print(f"[basil-infer] Tree/DAG engine ready ({args.precision}, mode={args.mode}) in {time.time() - t0:.1f}s", flush=True)
         _ = generate_dag_tree(engine, "What is 2 + 2?", max_new_tokens=64, think=not args.no_think, **DAG_PRESETS[args.mode])
@@ -113,6 +116,7 @@ def main() -> None:
     engine = SigmaFastBlockEngine(
         inf, max_seq=args.max_seq, buckets=(1, 4, 8, 12),
         precision=args.precision, use_compile=not args.no_compile,
+        kv_last_loop=args.kv_last_loop,
     )
     print(f"[basil-infer] Engine ready ({args.precision}, mode={args.mode}) in {time.time() - t0:.1f}s", flush=True)
     _ = generate(engine, "What is 2 + 2?", mode=args.mode, max_new_tokens=64, think=not args.no_think)
@@ -122,7 +126,7 @@ def main() -> None:
         torch.manual_seed(args.seed)
         torch.cuda.manual_seed_all(args.seed)
         torch.cuda.synchronize()
-        text, st = generate(engine, prompt, mode=args.mode, max_new_tokens=args.max_new_tokens, think=not args.no_think)
+        text, st = generate(engine, prompt, mode=args.mode, max_new_tokens=args.max_new_tokens, think=not args.no_think, seed=args.seed)
         torch.cuda.synchronize()
         print(f"\n=== Prompt {idx} ({args.mode}) ===\n{prompt}")
         print(f"\n--- Output ({st.tokens} tok | {st.tps:.1f} tok/s | TPF={st.tpf:.2f} | acc/it={st.acc_per_iter:.2f} | {st.elapsed_s*1000:.0f} ms) ---\n{text}")
