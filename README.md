@@ -30,6 +30,7 @@ Complete codebase for **Basil-1B** — fast inference (`src/basil_infer`), pretr
 | **[`src/basil_infer/`](src/basil_infer/)** | `uv sync` | Triton + CUDA-Graph inference engine (`bf16` & `fp8`), stepwise / lossless SSD / Prefix-EB / Gated-OF / Self-OF / Order-DAG samplers, continuous batching (`bs=1..64`), and `basil-infer` CLI. | Quickstart below |
 | **[`src/basil_train/`](src/basil_train/)** | `uv sync --extra train` | TorchTitan-based pretraining and SFT trainer (FSDP2/HSDP, EMA, DCP checkpoints), `lm-eval-harness` evaluation, and pretraining/SFT data reproduction from `Rhine-AI/basil-1b-data`. | [README](src/basil_train/README.md) · [FINETUNING](src/basil_train/FINETUNING.md) · [DATA](src/basil_train/DATA.md) |
 | **[`src/rl/`](src/rl/)** | `uv sync --extra rl` | Standalone 5-stage post-training suite: GSM8K warm-up RL, dual-mode SFT + 0.75× soup, Math/Code/STEM Clipped GDSD RLVR experts, SVD polar merge (`basil-1b`), Temporal Self-Distillation (`basil-1b-tsd`), and HF data builder. | [README](src/rl/README.md) · [DATA](src/rl/DATA.md) |
+| **[`experiments/`](experiments/)** | `uv sync --extra rl` | Standalone experiment recipes: Single-GPU SFT, LoRA fine-tuning, GSM8K RL, TSD self-distillation, custom sampler template, checkpoint analysis, and full benchmarks. | [experiments/README.md](experiments/README.md) |
 
 ---
 
@@ -202,6 +203,11 @@ src/rl/                # optional: post-training (RLVR, dual-mode SFT, SVD merge
 ├── configs/           # stage configs for GSM8K RL, dual-mode SFT, Math/Code/STEM RL, SVD merge, TSD
 ├── scripts/           # prepare_data.py (rebuilds all RL/SFT/decay pools from Hugging Face)
 └── tests/             # unit tests for GDSD, rewards, LoRA/SVD merge, and DUO-ELBO
+
+experiments/           # standalone recipes (single-GPU SFT, LoRA, GSM8K RL, TSD, custom sampler, evals)
+├── README.md          # step-by-step commands, configs, expected VRAM/runtime, before/after scores
+├── custom_sampler.py  # minimal confidence-threshold sampler template on SigmaFastBlockEngine
+└── bench_posttrain_cost.py  # comparable 1-GPU Full FT vs LoRA cost benchmark harness
 ```
 
 ---
