@@ -76,6 +76,32 @@ All released models, intermediate checkpoints, and data recipes are grouped in t
 
 ---
 
+## Hugging Face `transformers` Quickstart (`trust_remote_code=True`)
+
+Load and run `Rhine-AI/basil-1b` or `Rhine-AI/basil-1b-tsd` directly with standard Hugging Face `AutoModelForCausalLM` / `AutoModel` (no repo clone required):
+
+```python
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+model_id = "Rhine-AI/basil-1b"  # or "Rhine-AI/basil-1b-tsd"
+tokenizer = AutoTokenizer.from_pretrained(model_id)
+model = AutoModelForCausalLM.from_pretrained(
+    model_id, trust_remote_code=True, torch_dtype=torch.bfloat16, device_map="auto"
+)
+
+inputs = tokenizer.apply_chat_template(
+    [{"role": "user", "content": "Solve 3x^2 - 7x + 2 = 0."}],
+    tokenize=True, add_generation_prompt=True, return_tensors="pt", return_dict=True,
+).to(model.device)
+outputs = model.generate(**inputs, max_new_tokens=512)
+print(tokenizer.decode(outputs[0, inputs["input_ids"].shape[1]:], skip_special_tokens=False))
+```
+
+For peak H200 throughput (`1,185–1,459 tok/s` FP8 `bs=1` and up to `13,460 tok/s` continuous batching), install this repository (`uv sync`) and use `basil-infer` below.
+
+---
+
 ## Quickstart (`uv`)
 
 ```bash
